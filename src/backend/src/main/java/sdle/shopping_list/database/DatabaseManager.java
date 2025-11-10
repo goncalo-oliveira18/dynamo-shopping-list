@@ -5,13 +5,14 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.io.IOException;
+import java.util.*;
 
 /**
  * Ultra-fast key-value store using RocksDB to store JSON strings.
- * Keys and values are UTF-8 encoded.
+ * Supports both application data and membership info (with prefixed keys).
  */
 public class DatabaseManager {
-    private static final byte[] EMPTY = new byte[0];
+    private static final String MEMBERSHIP_PREFIX = "__membership__/";
     private final RocksDB db;
 
     static {
@@ -40,11 +41,12 @@ public class DatabaseManager {
         }
     }
 
+    // Generic KV Operations
+
     /** Store a JSON string by key */
     public void put(String key, String json) {
         try {
-            db.put(key.getBytes(StandardCharsets.UTF_8),
-                    json.getBytes(StandardCharsets.UTF_8));
+            db.put(encode(key), encode(json));
         } catch (RocksDBException e) {
             throw new RuntimeException("Failed to put key=" + key, e);
         }
@@ -53,8 +55,8 @@ public class DatabaseManager {
     /** Get a JSON string by key (null if not found) */
     public String get(String key) {
         try {
-            byte[] value = db.get(key.getBytes(StandardCharsets.UTF_8));
-            return value == null ? null : new String(value, StandardCharsets.UTF_8);
+            byte[] value = db.get(encode(key));
+            return value == null ? null : decode(value);
         } catch (RocksDBException e) {
             throw new RuntimeException("Failed to get key=" + key, e);
         }
@@ -63,7 +65,7 @@ public class DatabaseManager {
     /** Delete a key */
     public void delete(String key) {
         try {
-            db.delete(key.getBytes(StandardCharsets.UTF_8));
+            db.delete(encode(key));
         } catch (RocksDBException e) {
             throw new RuntimeException("Failed to delete key=" + key, e);
         }
@@ -72,5 +74,50 @@ public class DatabaseManager {
     /** Close DB (call on shutdown) */
     public void close() {
         db.close();
+    }
+
+    // Membership Operations (stored with prefix "__membership__/")
+
+    private String prefixedKey(String nodeId) {
+        return MEMBERSHIP_PREFIX + nodeId;
+    }
+
+    /** Store or update a membership entry */
+    public void putMembership(String nodeId, String json) {
+        put(prefixedKey(nodeId), json);
+    }
+
+    /** Get membership entry for a node */
+    public String getMembership(String nodeId) {
+        return get(prefixedKey(nodeId));
+    }
+
+    /** Delete membership entry */
+    public void deleteMembership(String nodeId) {
+        delete(prefixedKey(nodeId));
+    }
+
+    /** List all membership entries as a Map<nodeId, JSON string> */
+    public Map<String, String> listMembership() {
+        Map<String, String> members = new HashMap<>();
+        try (RocksIterator it = db.newIterator()) {
+            for (it.seek(encode(MEMBERSHIP_PREFIX)); it.isValid(); it.next()) {
+                String key = decode(it.key());
+                if (!key.startsWith(MEMBERSHIP_PREFIX)) break;
+                String nodeId = key.substring(MEMBERSHIP_PREFIX.length());
+                members.put(nodeId, decode(it.value()));
+            }
+        }
+        return members;
+    }
+
+    // Utility methods
+
+    private byte[] encode(String s) {
+        return s.getBytes(StandardCharsets.UTF_8);
+    }
+
+    private String decode(byte[] b) {
+        return new String(b, StandardCharsets.UTF_8);
     }
 }
