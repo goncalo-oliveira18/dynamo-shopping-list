@@ -12,6 +12,8 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.InetSocketAddress;
 import java.net.URL;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 
@@ -60,19 +62,31 @@ public class HashRingNode {
             return;
         }
 
-        HashRingNodeInfo coordinator = clusterRing.getCoordinator(key);
-        System.out.println(this.getHashRingNodeInfo().getNodeId());
-        System.out.println(coordinator.getNodeId());
-
-        if (coordinator == null || !coordinator.equals(this.getHashRingNodeInfo())) {
-            // I’m not the coordinator for this key
-            exchange.sendResponseHeaders(403, -1);
+        // Read body first (we may forward it to the coordinator)
+        String json = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+        if (json.isEmpty()) {
+            exchange.sendResponseHeaders(400, -1);
             return;
         }
 
-        String json = new String(exchange.getRequestBody().readAllBytes());
-        if (json.isEmpty()) {
-            exchange.sendResponseHeaders(400, -1);
+        HashRingNode coordinator = clusterRing.getCoordinator(key);
+
+        if (coordinator == null) {
+            exchange.sendResponseHeaders(404, -1);
+            return;
+        }
+
+        if (!coordinator.equals(nodeInfo)) {
+            // Not the coordinator: forward the PUT to the coordinator node
+            System.out.println("[INFO] Forwarding PUT for key=" + key + " to coordinator=" + coordinator.getNodeId());
+            try {
+                String resp = forwardPutToCoordinator(coordinator, key, json);
+                sendResponse(exchange, resp);
+            } catch (IOException e) {
+                System.err.println("[ERROR] Failed forwarding PUT to coordinator " + coordinator.getNodeId());
+                e.printStackTrace();
+                exchange.sendResponseHeaders(502, -1);
+            }
             return;
         }
 
@@ -88,7 +102,38 @@ public class HashRingNode {
         sendResponse(exchange, "Stored key=" + key);
     }
 
-    /** Handles internal replication PUT requests */
+    /** Forwards a client PUT to the coordinator node and returns the coordinator response body */
+    private String forwardPutToCoordinator(HashRingNode coordinator, String key, String json) throws IOException {
+        String encKey = URLEncoder.encode(key, StandardCharsets.UTF_8.toString());
+        String urlString = "http://" + coordinator.getNodeAddress() + ":" + coordinator.getNodePort() + "/put?key=" + encKey;
+        URL url = new URL(urlString);
+
+        HttpURLConnection con = (HttpURLConnection) url.openConnection();
+        con.setRequestMethod("PUT");
+        con.setDoOutput(true);
+        con.setRequestProperty("Content-Type", "application/json");
+        con.setConnectTimeout(2000);
+        con.setReadTimeout(2000);
+
+        try (OutputStream os = con.getOutputStream()) {
+            os.write(json.getBytes(StandardCharsets.UTF_8));
+        }
+
+        int responseCode = con.getResponseCode();
+        if (responseCode == 200) {
+            try (var is = con.getInputStream()) {
+                return new String(is.readAllBytes(), StandardCharsets.UTF_8);
+            }
+        } else if (responseCode == 404) {
+            throw new IOException("Coordinator returned 404");
+        } else {
+            throw new IOException("Coordinator responded with status code: " + responseCode);
+        }
+    }
+
+    /** Handles internal replication PUT requests
+     *  This wont be http request in a real system, but for simplicity we use HTTP here
+     * */
     private void handleReplicaPut(HttpExchange exchange) throws IOException {
         if (!exchange.getRequestMethod().equalsIgnoreCase("PUT")) {
             exchange.sendResponseHeaders(405, -1);
