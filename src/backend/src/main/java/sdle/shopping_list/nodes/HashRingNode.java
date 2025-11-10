@@ -69,14 +69,14 @@ public class HashRingNode {
             return;
         }
 
-        HashRingNode coordinator = clusterRing.getCoordinator(key);
+        HashRingNodeInfo coordinator = clusterRing.getCoordinator(key);
 
         if (coordinator == null) {
             exchange.sendResponseHeaders(404, -1);
             return;
         }
 
-        if (!coordinator.equals(nodeInfo)) {
+        if (!coordinator.equals(this.getHashRingNodeInfo())) {
             // Not the coordinator: forward the PUT to the coordinator node
             System.out.println("[INFO] Forwarding PUT for key=" + key + " to coordinator=" + coordinator.getNodeId());
             try {
@@ -103,9 +103,9 @@ public class HashRingNode {
     }
 
     /** Forwards a client PUT to the coordinator node and returns the coordinator response body */
-    private String forwardPutToCoordinator(HashRingNode coordinator, String key, String json) throws IOException {
+    private String forwardPutToCoordinator(HashRingNodeInfo coordinator, String key, String json) throws IOException {
         String encKey = URLEncoder.encode(key, StandardCharsets.UTF_8.toString());
-        String urlString = "http://" + coordinator.getNodeAddress() + ":" + coordinator.getNodePort() + "/put?key=" + encKey;
+        String urlString = "http://" + coordinator.getAddress() + ":" + coordinator.getPort() + "/put?key=" + encKey;
         URL url = new URL(urlString);
 
         HttpURLConnection con = (HttpURLConnection) url.openConnection();
