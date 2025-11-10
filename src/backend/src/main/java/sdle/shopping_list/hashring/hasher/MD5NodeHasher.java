@@ -1,4 +1,4 @@
-package sdle.shopping_list.hashring;
+package sdle.shopping_list.hashring.hasher;
 
 import sdle.shopping_list.hashring.hasher.NodeHasher;
 

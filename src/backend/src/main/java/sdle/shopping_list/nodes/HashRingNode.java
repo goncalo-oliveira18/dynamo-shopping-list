@@ -1,11 +1,11 @@
-package sdle.shopping_list.network;
+package sdle.shopping_list.nodes;
 
 import sdle.shopping_list.database.DatabaseManager;
 import sdle.shopping_list.hashring.HashRing;
-import sdle.shopping_list.hashring.HashRingNode;
 
 import com.sun.net.httpserver.HttpServer;
 import com.sun.net.httpserver.HttpExchange;
+import sdle.shopping_list.nodes.info.HashRingNodeInfo;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -14,22 +14,28 @@ import java.net.InetSocketAddress;
 import java.net.URL;
 import java.util.List;
 
-public class ServerNode {
 
-    private final HashRingNode nodeInfo;
+public class HashRingNode {
+
     private final DatabaseManager db;
     private final HashRing clusterRing;
+    private final HashRingNodeInfo hashRingNodeInfo;
 
-    public ServerNode(HashRingNode nodeInfo, String dbPath, HashRing clusterRing) {
-        this.nodeInfo = nodeInfo;
+
+    public HashRingNode( HashRingNodeInfo hashRingInfo, String dbPath, HashRing clusterRing) {
+        this.hashRingNodeInfo = hashRingInfo;
         this.db = new DatabaseManager(dbPath);
         this.clusterRing = clusterRing;
     }
 
+    public HashRingNodeInfo getHashRingNodeInfo() {
+        return hashRingNodeInfo;
+    }
+
     /** Starts the node server */
     public void run() throws IOException {
-        HttpServer server = HttpServer.create(new InetSocketAddress(nodeInfo.getNodePort()), 0);
-        System.out.println("[INFO] Server running at port " + nodeInfo.getNodePort());
+        HttpServer server = HttpServer.create(new InetSocketAddress(this.getHashRingNodeInfo().getPort()), 0);
+        System.out.println("[INFO] Server running at port " + this.getHashRingNodeInfo().getPort());
 
         server.createContext("/put", this::handlePut);
         server.createContext("/replica/put", this::handleReplicaPut);
@@ -54,9 +60,11 @@ public class ServerNode {
             return;
         }
 
-        HashRingNode coordinator = clusterRing.getCoordinator(key);
+        HashRingNodeInfo coordinator = clusterRing.getCoordinator(key);
+        System.out.println(this.getHashRingNodeInfo().getNodeId());
+        System.out.println(coordinator.getNodeId());
 
-        if (coordinator == null || !coordinator.equals(nodeInfo)) {
+        if (coordinator == null || !coordinator.equals(this.getHashRingNodeInfo())) {
             // I’m not the coordinator for this key
             exchange.sendResponseHeaders(403, -1);
             return;
@@ -80,9 +88,7 @@ public class ServerNode {
         sendResponse(exchange, "Stored key=" + key);
     }
 
-    /** Handles internal replication PUT requests
-     *  This wont be http request in a real system, but for simplicity we use HTTP here
-     * */
+    /** Handles internal replication PUT requests */
     private void handleReplicaPut(HttpExchange exchange) throws IOException {
         if (!exchange.getRequestMethod().equalsIgnoreCase("PUT")) {
             exchange.sendResponseHeaders(405, -1);
@@ -116,6 +122,7 @@ public class ServerNode {
             exchange.sendResponseHeaders(405, -1);
             return;
         }
+        System.out.println("OLA");
 
         String query = exchange.getRequestURI().getQuery();
         String key = getQueryParam(query, "key");
@@ -125,10 +132,10 @@ public class ServerNode {
             return;
         }
 
-        HashRingNode coordinator = clusterRing.getCoordinator(key);
+        HashRingNodeInfo coordinator = clusterRing.getCoordinator(key);
         String response;
 
-        if (coordinator != null && coordinator.equals(nodeInfo)) {
+        if (coordinator != null && coordinator.equals(this.getHashRingNodeInfo())) {
             // I am the coordinator for this key
             String value = db.get(key);
             if (value != null) {
@@ -137,15 +144,8 @@ public class ServerNode {
                 exchange.sendResponseHeaders(404, -1);
                 return;
             }
-        } else if (coordinator != null) {
-            // Forward GET to coordinator
-            try {
-                response = forwardGetRequest(coordinator, key);
-            } catch (IOException e) {
-                exchange.sendResponseHeaders(502, -1);
-                return;
-            }
         } else {
+            // For now lets just deny if you want to access it go through proxy
             exchange.sendResponseHeaders(404, -1);
             return;
         }
@@ -153,35 +153,12 @@ public class ServerNode {
         sendResponse(exchange, response);
     }
 
-    /** Forwards GET to coordinator node */
-    private String forwardGetRequest(HashRingNode coordinator, String key) throws IOException {
-        String urlString = "http://" + coordinator.getNodeAddress() + ":" + coordinator.getNodePort() + "/get?key=" + key;
-        URL url = new URL(urlString);
-
-        HttpURLConnection con = (HttpURLConnection) url.openConnection();
-        con.setRequestMethod("GET");
-        con.setConnectTimeout(2000);
-        con.setReadTimeout(2000);
-
-        int responseCode = con.getResponseCode();
-
-        if (responseCode == 200) {
-            try (var is = con.getInputStream()) {
-                return new String(is.readAllBytes(), "UTF-8");
-            }
-        } else if (responseCode == 404) {
-            throw new IOException("Key not found on coordinator");
-        } else {
-            throw new IOException("Coordinator responded with status code: " + responseCode);
-        }
-    }
-
     /** Replicates PUT to all other nodes asynchronously */
     private void replicatePut(String key, String json) {
-        List<HashRingNode> replicas = clusterRing.getPreferenceList(key);
+        List<HashRingNodeInfo> replicas = clusterRing.getPreferenceList(key);
 
-        for (HashRingNode replica : replicas) {
-            if (replica.getNodeId().equals(nodeInfo.getNodeId())) continue; // skip self
+        for (HashRingNodeInfo replica : replicas) {
+            if (replica.getNodeId().equals(this.getHashRingNodeInfo().getNodeId())) continue; // skip self
 
             new Thread(() -> {
                 try {
@@ -195,8 +172,8 @@ public class ServerNode {
     }
 
     /** Sends HTTP PUT request to another node’s /replica/put endpoint */
-    private void sendHttpReplicaPut(HashRingNode replica, String key, String json) throws IOException {
-        String urlString = "http://" + replica.getNodeAddress() + ":" + replica.getNodePort() + "/replica/put?key=" + key;
+    private void sendHttpReplicaPut(HashRingNodeInfo replica, String key, String json) throws IOException {
+        String urlString = "http://" + replica.getAddress()+ ":" + replica.getPort() + "/replica/put?key=" + key;
         URL url = new URL(urlString);
 
         HttpURLConnection con = (HttpURLConnection) url.openConnection();
@@ -240,7 +217,5 @@ public class ServerNode {
         return null;
     }
 
-    public HashRingNode getNodeInfo() {
-        return nodeInfo;
-    }
+
 }

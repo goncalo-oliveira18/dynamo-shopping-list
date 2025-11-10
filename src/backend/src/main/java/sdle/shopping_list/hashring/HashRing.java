@@ -1,17 +1,20 @@
 package sdle.shopping_list.hashring;
 
 import java.util.*;
+
+import sdle.shopping_list.hashring.hasher.MD5NodeHasher;
 import sdle.shopping_list.hashring.hasher.NodeHasher;
-import sdle.shopping_list.hashring.MD5NodeHasher;
+import sdle.shopping_list.nodes.info.HashRingNodeInfo;
+
 
 public class HashRing {
 
-    private List<HashRingNode> nodeList = new ArrayList<>();
-    private TreeMap<Integer, HashRingNode> ring = new TreeMap<>();
+    private List<HashRingNodeInfo> nodeList = new ArrayList<>();
+    private TreeMap<Integer, HashRingNodeInfo> ring = new TreeMap<>();
     private NodeHasher hasher = new MD5NodeHasher();
     private int replicationFactor = 3; // Number of nodes in the preference list
 
-    public void addNode(HashRingNode node) {
+    public void addNode(HashRingNodeInfo node) {
         nodeList.add(node);
         for (int i = 0; i < node.getNumVirtualNodes(); i++) {
             int hash = hasher.computeHash(node.getNodeId() + "-" + i);
@@ -19,7 +22,7 @@ public class HashRing {
         }
     }
 
-    public void removeNode(HashRingNode node) {
+    public void removeNode(HashRingNodeInfo node) {
         nodeList.remove(node);
         for (int i = 0; i < node.getNumVirtualNodes(); i++) {
             int hash = hasher.computeHash(node.getNodeId() + "-" + i);
@@ -27,7 +30,7 @@ public class HashRing {
         }
     }
 
-    public HashRingNode getNode(String key) {
+    public HashRingNodeInfo getNode(String key) {
         if (ring.isEmpty()) return null;
 
         int hash = hasher.computeHash(key);
@@ -38,8 +41,8 @@ public class HashRing {
     }
 
     // New method: get preference list of nodes for a key
-    public List<HashRingNode> getPreferenceList(String key) {
-        List<HashRingNode> preferenceList = new ArrayList<>();
+    public List<HashRingNodeInfo> getPreferenceList(String key) {
+        List<HashRingNodeInfo> preferenceList = new ArrayList<>();
         if (ring.isEmpty()) return preferenceList;
 
         int hash = hasher.computeHash(key);
@@ -47,7 +50,7 @@ public class HashRing {
 
         Set<String> seenNodes = new HashSet<>();
         while (preferenceList.size() < replicationFactor && it.hasNext()) {
-            HashRingNode node = it.next();
+            HashRingNodeInfo node = it.next();
             if (!seenNodes.contains(node.getNodeId())) {
                 preferenceList.add(node);
                 seenNodes.add(node.getNodeId());
@@ -57,8 +60,8 @@ public class HashRing {
         return preferenceList;
     }
 
-    public HashRingNode getCoordinator(String key) {
-        List<HashRingNode> preferenceList = getPreferenceList(key);
+    public HashRingNodeInfo getCoordinator(String key) {
+        List<HashRingNodeInfo> preferenceList = getPreferenceList(key);
         if (preferenceList.isEmpty()) {
             return null; // No nodes in ring
         }
@@ -79,5 +82,9 @@ public class HashRing {
 
     public void setReplicationFactor(int replicationFactor) {
         this.replicationFactor = replicationFactor;
+    }
+
+    public List<HashRingNodeInfo> getNodes() {
+        return new ArrayList<>(nodeList);
     }
 }
