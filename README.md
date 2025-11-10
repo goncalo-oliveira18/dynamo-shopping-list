@@ -1,26 +1,21 @@
 # SDLE Second Assignment
 
-## Create nodes (for now)
+## Create hashring nodes (for now) 
 
 ```
-./gradlew run --args="node1 8000 node2:8001,node3:8002"
-./gradlew run --args="node2 8001 node1:8000,node3:8002"
-./gradlew run --args="node3 8002 node1:8000,node2:8001"
+./gradlew run --args="server node1 5001 node1:5001,node2:5002,node3:5003"
+./gradlew run --args="server node2 5002 node1:5001,node2:5002,node3:5003"
+./gradlew run --args="server node3 5003 node1:5001,node2:5002,node3:5003"
 ```
-
-Right now you are passing the state explicitly
-
-## Update example
+## Create proxy (for now will have more in future) 
 
 ```
-curl -X PUT "http://127.0.0.1:8000/put?key=apple" -d '{"price": 1.99, "stock": 100}' -H "Content-Type: application/json"
-
+./gradlew run --args="proxy proxy1 6000 node1:5001,node2:5002,node3:5003"
 ```
-
-## Get example
-
+## Example
 ```
-curl "http://127.0.0.1:8000/get?key=apple"
+curl -X PUT "http://127.0.0.1:6000/put?key=test" -d '{"value":"world"}' -H "Content-Type: application/json"
+curl "http://127.0.0.1:6000/get?key=test"
 ```
 SDLE Second Assignment of group T&lt;m&gt;&lt;n&gt;G&lt;p&gt;&lt;q&gt;.
 
