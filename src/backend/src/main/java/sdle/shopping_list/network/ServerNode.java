@@ -63,11 +63,15 @@ public class ServerNode {
 
         try {
             GossipMessage incomingMsg = GossipMessage.fromJson(json);
-            
-            // Extract source node ID from the message (first entry is usually the sender)
-            String sourceNodeId = incomingMsg.getMembers().isEmpty() ? "unknown" : 
-                                  incomingMsg.getMembers().get(0).getNode().getNodeId();
-            
+
+            // Retrieve source node ID from header
+            String sourceNodeId = exchange.getRequestHeaders().getFirst("X-Gossip-Source");
+            if (sourceNodeId == null || sourceNodeId.isEmpty()) {
+                // Fallback: try to infer from message (legacy)
+                sourceNodeId = incomingMsg.getMembers().isEmpty() ? "unknown" : 
+                               incomingMsg.getMembers().get(0).getNode().getNodeId();
+            }
+
             GossipMessage response = gossipManager.handleIncomingGossip(incomingMsg, sourceNodeId);
             sendResponse(exchange, response.toJson());
         } catch (IOException e) {

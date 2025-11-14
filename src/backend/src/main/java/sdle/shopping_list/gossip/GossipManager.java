@@ -31,7 +31,7 @@ public class GossipManager {
     private final Map<String, MembershipEntry> membershipTable;
     private final ScheduledExecutorService scheduler;
     
-    private static final long GOSSIP_INTERVAL_MS = 2000; // Gossip every 2 seconds
+    private static final long GOSSIP_INTERVAL_MS = 10000; // Gossip every 2 seconds
     private static final int GOSSIP_FANOUT = 3; // Number of nodes to gossip with each round
 
     public GossipManager(HashRingNode selfNode, DatabaseManager db, HashRing hashRing, List<HashRingNode> seedNodes) {
@@ -51,9 +51,18 @@ public class GossipManager {
      * - Add self as UP
      */
     private void initializeMembership(List<HashRingNode> seedNodes) {
+        // Add self as UP
+        MembershipEntry selfEntry = new MembershipEntry(selfNode, MembershipState.UP, 0);
+        membershipTable.put(selfNode.getNodeId(), selfEntry);
+
         // Load existing membership from database (mark as SUSPECT)
         Map<String, String> storedMembers = db.listMembership();
         for (Map.Entry<String, String> entry : storedMembers.entrySet()) {
+            // Skip seed nodes here, will handle below
+            boolean isSeed = seedNodes.stream()
+                .anyMatch(seed -> seed.getNodeId().equals(entry.getKey()));
+            if (isSeed) continue;
+
             System.out.println("[GOSSIP] Loading membership from DB: " + entry.getKey());
             try {
                 MembershipEntry memberEntry = MembershipEntry.fromJson(entry.getValue());
@@ -70,14 +79,13 @@ public class GossipManager {
             if (seed.getNodeId().equals(selfNode.getNodeId())) {
                 continue;
             }
-            
+            // Always overwrite any previous entry for seed node
             MembershipEntry existing = membershipTable.get(seed.getNodeId());
             long hb = existing != null ? existing.getHeartbeat() : 0;
             MembershipEntry seedEntry = new MembershipEntry(seed, MembershipState.UP, hb);
             membershipTable.put(seed.getNodeId(), seedEntry);
             System.out.println("[GOSSIP] Added seed node as UP: " + seed.getNodeId());
         }
-
         // Persist initial state
         persistMembership();
         System.out.println("[GOSSIP] Initialized with " + membershipTable.size() + " members");
@@ -129,6 +137,10 @@ public class GossipManager {
             .filter(e -> e.getState() == MembershipState.UP)
             .filter(e -> !e.getNode().getNodeId().equals(selfNode.getNodeId()))
             .collect(Collectors.toList());
+
+        for (MembershipEntry selectedNode : upNodes){
+            System.out.println("[GOSSIP] Selected node for gossip: " + selectedNode.getNode().getNodeId());
+        }
         
         Collections.shuffle(upNodes);
         return upNodes.stream().limit(GOSSIP_FANOUT).collect(Collectors.toList());
@@ -147,6 +159,8 @@ public class GossipManager {
             con.setRequestMethod("POST");
             con.setDoOutput(true);
             con.setRequestProperty("Content-Type", "application/json");
+            // Add sender node ID as custom header
+            con.setRequestProperty("X-Gossip-Source", selfNode.getNodeId());
             con.setConnectTimeout(2000);
             con.setReadTimeout(2000);
 
@@ -159,6 +173,7 @@ public class GossipManager {
                 // Read response (peer's membership info)
                 String response = new String(con.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
                 GossipMessage responseMsg = GossipMessage.fromJson(response);
+                System.out.println("[GOSSIP] Received gossip response from " + target.getNodeId());
                 mergeGossip(responseMsg, target.getNodeId());
             }
             con.disconnect();
@@ -173,6 +188,7 @@ public class GossipManager {
      */
     public GossipMessage handleIncomingGossip(GossipMessage incomingMsg, String sourceNodeId) {
         mergeGossip(incomingMsg, sourceNodeId);
+        System.out.println("[GOSSIP] Handled incoming gossip from " + sourceNodeId);
         return new GossipMessage(new ArrayList<>(membershipTable.values()));
     }
 
@@ -181,8 +197,11 @@ public class GossipManager {
      */
     private synchronized void mergeGossip(GossipMessage incomingMsg, String sourceNodeId) {
         boolean changed = false;
+        System.out.println("[GOSSIP] Merging gossip from " + sourceNodeId);
+        
 
         for (MembershipEntry incoming : incomingMsg.getMembers()) {
+            System.out.println("[GOSSIP] Processing incoming membership entry: " + incoming);
             String nodeId = incoming.getNode().getNodeId();
             
             // Skip self - never add own entry to membership table
@@ -191,11 +210,6 @@ public class GossipManager {
             }
             
             MembershipEntry existing = membershipTable.get(nodeId);
-
-            // If the gossiped entry is SUSPECT, promote it to UP (it's responsive)
-            if (incoming.getState() == MembershipState.SUSPECT) {
-                incoming.setState(MembershipState.UP);
-            }
 
             if (existing == null || incoming.isNewerThan(existing)) {
                 membershipTable.put(nodeId, incoming);

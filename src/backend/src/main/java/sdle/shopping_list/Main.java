@@ -18,7 +18,7 @@ public class Main {
 
         HashRingNode seed1 = new HashRingNode("node1", "127.0.0.1", 8000, 150, 1);
         HashRingNode seed2 = new HashRingNode("node2", "127.0.0.1", 8001, 150, 1);
-        HashRingNode seed3 = new HashRingNode("node3", "127.0.0.1", 8002, 150, 1);
+      //  HashRingNode seed3 = new HashRingNode("node3", "127.0.0.1", 8002, 150, 1);
         
         List<HashRingNode> seedNodes = Arrays.asList(seed1, seed2);
 
@@ -34,10 +34,10 @@ public class Main {
         } else if (nodeId.equals("node2") && port == 8001) {
             isSeedNode = true;
             selfNode = seed2;
-        } else if (nodeId.equals("node3") && port == 8002) {
+        } /*else if (nodeId.equals("node3") && port == 8002) {
             isSeedNode = true;
             selfNode = seed3;
-        } else {
+        } */else {
             // For non-seed nodes, create a new node with 5 virtual nodes
             selfNode = new HashRingNode(nodeId, "127.0.0.1", port, 5, 1);
         }
