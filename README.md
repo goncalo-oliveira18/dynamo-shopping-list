@@ -26,15 +26,27 @@ curl -X PUT "http://127.0.0.1:8000/put?key=apple" -d '{"price": 1.99, "stock": 1
 curl "http://127.0.0.1:8000/get?key=apple"
 ```
 
+Here is the updated README section including the **failure-based transition logic** in a clean, consistent way, without changing your LEAVING behavior.
+
+---
+
 ## Node startup and gossip behavior
 
-When starting up fresh, the node loads the database entries as **suspect** and merges them with the **seed nodes marked as up**, inserting all of them into the HashRing. This gives the node an initial view of the cluster while treating previously known nodes as potentially down until gossip confirms they are alive.
+When starting up fresh, the node loads any membership entries from the database as **suspect** and merges them with the **seed nodes marked as up**, inserting all of them into the HashRing. This provides an initial view of the cluster while treating previously known nodes as potentially inactive until gossip confirms otherwise.
 
-The node starts gossiping periodically. During gossip merges, it updates the HashRing with the merged membership information and writes the updated state to the database. If a gossiped node is marked as suspect (regardless of whether the gossip originated from itself or another peer), it is promoted to **up** to reflect that it is responsive. This ensures the cluster gradually converges to a consistent view of active nodes.
+The node then begins periodic gossiping. During gossip merges, it updates the HashRing with the merged membership information and writes the updated state back to the database. If a node marked as suspect successfully participates in gossip, regardless of whether it initiated or responded to the gossip, it is immediately promoted to **up**, since it is demonstrably alive. Over time, this allows all nodes to converge on a consistent cluster membership.
 
-When receiving a client request, the node only routes to **up nodes**, skipping any nodes still marked as suspect. This prevents failed requests or lost updates due to unavailable nodes.
+The node applies **failure-based state transitions** to detect unreachable nodes:
 
-During graceful shutdown, the node identifies which peers will take over its key ranges, replicates or transfers the relevant data to them, and removes itself from the in-memory HashRing. Optionally, it cleans up the local database to remove stale membership entries, so that upon the next startup it does not rely on outdated information. Gossip about leaving or shutdown status is sent to the peers that will receive the keys.
+* If an **up** node fails to respond to gossip attempts several times in a row, it is moved to **suspect**.
+* A **suspect** node that continues failing further gossip attempts is eventually marked **down**, meaning it is considered inactive and removed from the HashRing.
+* A **suspect** node that later responds to gossip is immediately promoted back to **up**.
+
+This mechanism ensures that membership gradually stabilizes even in the presence of temporary network issues or node restarts.
+
+When receiving a client request, the node only routes to **up nodes**, skipping any nodes still marked as suspect or down. This prevents misrouting and failed operations due to unreachable peers.
+
+During graceful shutdown, the node identifies which peers will take over its key ranges, transfers or replicates the relevant data to them and removes itself from the in-memory HashRing. The node also gossips its leaving status to the peers receiving the keys, allowing them to update their membership view accordingly.
 
 ---
 

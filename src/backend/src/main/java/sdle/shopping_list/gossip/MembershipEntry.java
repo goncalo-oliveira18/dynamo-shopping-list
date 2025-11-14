@@ -1,7 +1,8 @@
 package sdle.shopping_list.gossip;
 
-import sdle.shopping_list.hashring.HashRingNode;
 import com.google.gson.Gson;
+
+import sdle.shopping_list.hashring.HashRingNode;
 
 /**
  * Represents a node's membership information including its state and heartbeat.
@@ -11,6 +12,7 @@ public class MembershipEntry {
     private MembershipState state;
     private long heartbeat;  // Logical clock / version
     private long lastUpdated; // System timestamp for local tracking
+    private int failureCount = 0; // Count of consecutive failures
 
     public MembershipEntry(HashRingNode node, MembershipState state, long heartbeat) {
         this.node = node;
@@ -31,6 +33,18 @@ public class MembershipEntry {
     
     public long getLastUpdated() { return lastUpdated; }
     public void setLastUpdated(long lastUpdated) { this.lastUpdated = lastUpdated; }
+
+    public int getFailureCount() { return failureCount; }
+    public void incrementFailure() { failureCount++; }
+    public void resetFailure() { failureCount = 0; }
+
+    /**
+     * Increments the heartbeat and updates the lastUpdated timestamp.
+     */
+    public void incrementHeartbeat() {
+        this.heartbeat++;
+        this.lastUpdated = System.currentTimeMillis();
+    }
 
     /**
      * Returns true if this entry is newer than the other entry.

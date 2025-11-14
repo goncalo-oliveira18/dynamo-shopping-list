@@ -31,7 +31,7 @@ public class GossipManager {
     private final Map<String, MembershipEntry> membershipTable;
     private final ScheduledExecutorService scheduler;
     
-    private static final long GOSSIP_INTERVAL_MS = 10000; // Gossip every 2 seconds
+    private static final long GOSSIP_INTERVAL_MS = 5000; // Gossip every 5 seconds
     private static final int GOSSIP_FANOUT = 3; // Number of nodes to gossip with each round
 
     public GossipManager(HashRingNode selfNode, DatabaseManager db, HashRing hashRing, List<HashRingNode> seedNodes) {
@@ -58,16 +58,24 @@ public class GossipManager {
         // Load existing membership from database (mark as SUSPECT)
         Map<String, String> storedMembers = db.listMembership();
         for (Map.Entry<String, String> entry : storedMembers.entrySet()) {
-            // Skip seed nodes here, will handle below
+            // Skip seed nodes and self
             boolean isSeed = seedNodes.stream()
                 .anyMatch(seed -> seed.getNodeId().equals(entry.getKey()));
-            if (isSeed) continue;
+            boolean isSelf = entry.getKey().equals(selfNode.getNodeId());
+            if (isSeed || isSelf) continue;
 
             System.out.println("[GOSSIP] Loading membership from DB: " + entry.getKey());
             try {
                 MembershipEntry memberEntry = MembershipEntry.fromJson(entry.getValue());
+
+                // Ignore DOWN or LEAVING nodes from DB
+                if (memberEntry.getState() == MembershipState.DOWN ||
+                    memberEntry.getState() == MembershipState.LEAVING) {
+                    continue;
+                }
                 memberEntry.setState(MembershipState.SUSPECT);
                 membershipTable.put(entry.getKey(), memberEntry);
+
                 System.out.println("[GOSSIP] Loaded from DB as SUSPECT: " + entry.getKey());
             } catch (Exception e) {
                 System.err.println("[GOSSIP] Failed to parse membership entry for " + entry.getKey());
@@ -122,7 +130,7 @@ public class GossipManager {
 
             // Send gossip to each target
             for (MembershipEntry target : targets) {
-                CompletableFuture.runAsync(() -> sendGossip(target.getNode(), json));
+                CompletableFuture.runAsync(() -> sendGossip(target, json));
             }
         } catch (Exception e) {
             System.err.println("[GOSSIP] Error in gossip round: " + e.getMessage());
@@ -130,26 +138,28 @@ public class GossipManager {
     }
 
     /**
-     * Select random UP nodes for gossiping.
+     * Select random nodes for gossiping.
+     * Select from UP nodes, with a small chance to include SUSPECT nodes.
      */
     private List<MembershipEntry> selectGossipTargets() {
-        List<MembershipEntry> upNodes = membershipTable.values().stream()
-            .filter(e -> e.getState() == MembershipState.UP)
+        List<MembershipEntry> candidates = membershipTable.values().stream()
             .filter(e -> !e.getNode().getNodeId().equals(selfNode.getNodeId()))
+            .filter(e ->
+                e.getState() == MembershipState.UP ||
+                (e.getState() == MembershipState.SUSPECT && Math.random() < 0.2)
+            )
             .collect(Collectors.toList());
 
-        for (MembershipEntry selectedNode : upNodes){
-            System.out.println("[GOSSIP] Selected node for gossip: " + selectedNode.getNode().getNodeId());
-        }
-        
-        Collections.shuffle(upNodes);
-        return upNodes.stream().limit(GOSSIP_FANOUT).collect(Collectors.toList());
+        Collections.shuffle(candidates);
+        return candidates.stream().limit(GOSSIP_FANOUT).collect(Collectors.toList());
     }
+
 
     /**
      * Send gossip message to a node.
      */
-    private void sendGossip(HashRingNode target, String json) {
+    private void sendGossip(MembershipEntry entry, String json) {
+        HashRingNode target = entry.getNode();
         try {
             String urlString = "http://" + target.getNodeAddress() + ":" + 
                              target.getNodePort() + "/gossip";
@@ -179,6 +189,17 @@ public class GossipManager {
             con.disconnect();
         } catch (IOException e) {
             System.err.println("[GOSSIP] Failed to gossip with " + target.getNodeId() + ": " + e.getMessage());
+            entry.incrementFailure();
+            if (entry.getState() == MembershipState.UP && entry.getFailureCount() >= 3) {
+                updateMembershipState(entry, MembershipState.SUSPECT);
+                System.out.println("[GOSSIP] Marked UP node as SUSPECT: " + target.getNodeId());
+                updateHashRing();
+            }
+            else if (entry.getState() == MembershipState.SUSPECT && entry.getFailureCount() >= 6) {
+                updateMembershipState(entry, MembershipState.DOWN);
+                System.out.println("[GOSSIP] Marked SUSPECT node as DOWN: " + target.getNodeId());
+                // No need to update hash ring - SUSPECT nodes are not in it
+            }
         }
     }
 
@@ -222,9 +243,8 @@ public class GossipManager {
         // Only if it's not self (shouldn't happen, but safeguard)
         if (!sourceNodeId.equals(selfNode.getNodeId())) {
             MembershipEntry source = membershipTable.get(sourceNodeId);
-            if (source != null && source.getState() == MembershipState.SUSPECT) {
-                source.setState(MembershipState.UP);
-                changed = true;
+            if (source != null && (source.getState() == MembershipState.SUSPECT || source.getState() == MembershipState.DOWN)) {
+                updateMembershipState(source, MembershipState.UP);
                 System.out.println("[GOSSIP] Promoted " + sourceNodeId + " to UP");
             }
         }
@@ -258,6 +278,14 @@ public class GossipManager {
     }
 
     /**
+     * Update a single membership entry in both the database and the membership table.
+     */
+    private void updateMembershipState(MembershipEntry entry, MembershipState newState) {
+        entry.setState(newState);
+        entry.incrementHeartbeat();
+        db.putMembership(entry.getNode().getNodeId(), entry.toJson());
+    }
+    /**
      * Graceful shutdown: mark self as LEAVING, gossip to peers, transfer data.
      */
     public void shutdown() {
@@ -273,11 +301,8 @@ public class GossipManager {
         String json = leavingMsg.toJson();
 
         for (MembershipEntry target : upNodes) {
-            sendGossip(target.getNode(), json);
+            sendGossip(target, json);
         }
-
-        // Clean up local database (optional)
-        db.deleteMembership(selfNode.getNodeId());
 
         // Shut down scheduler
         scheduler.shutdown();
