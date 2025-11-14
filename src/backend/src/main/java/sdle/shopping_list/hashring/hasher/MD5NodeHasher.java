@@ -1,6 +1,4 @@
-package sdle.shopping_list.hashring;
-
-import sdle.shopping_list.hashring.hasher.NodeHasher;
+package sdle.shopping_list.hashring.hasher;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;

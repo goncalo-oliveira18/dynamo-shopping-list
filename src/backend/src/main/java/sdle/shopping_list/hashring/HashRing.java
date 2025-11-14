@@ -1,11 +1,15 @@
 package sdle.shopping_list.hashring;
 
-import java.util.*;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.TreeMap;
+
+import sdle.shopping_list.hashring.hasher.MD5NodeHasher;
 import sdle.shopping_list.hashring.hasher.NodeHasher;
-import sdle.shopping_list.hashring.MD5NodeHasher;
 
 public class HashRing {
-
     private List<HashRingNode> nodeList = new ArrayList<>();
     private TreeMap<Integer, HashRingNode> ring = new TreeMap<>();
     private NodeHasher hasher = new MD5NodeHasher();
@@ -29,11 +33,9 @@ public class HashRing {
 
     public HashRingNode getNode(String key) {
         if (ring.isEmpty()) return null;
-
         int hash = hasher.computeHash(key);
         var entry = ring.ceilingEntry(hash);
         if (entry == null) entry = ring.firstEntry();
-
         return entry.getValue();
     }
 
@@ -41,10 +43,8 @@ public class HashRing {
     public List<HashRingNode> getPreferenceList(String key) {
         List<HashRingNode> preferenceList = new ArrayList<>();
         if (ring.isEmpty()) return preferenceList;
-
         int hash = hasher.computeHash(key);
         CircularRingIterator it = new CircularRingIterator(ring, hash);
-
         Set<String> seenNodes = new HashSet<>();
         while (preferenceList.size() < replicationFactor && it.hasNext()) {
             HashRingNode node = it.next();
@@ -53,7 +53,6 @@ public class HashRing {
                 seenNodes.add(node.getNodeId());
             }
         }
-
         return preferenceList;
     }
 
@@ -65,6 +64,49 @@ public class HashRing {
         return preferenceList.get(0); // First node is the coordinator
     }
 
+    /**
+     * Update the ring with a new set of nodes.
+     * This is called by GossipManager when membership changes.
+     * Efficiently updates by comparing old and new node lists.
+     */
+    public synchronized void updateNodes(List<HashRingNode> newNodes) {
+        // Create a set of new node IDs for quick lookup
+        Set<String> newNodeIds = new HashSet<>();
+        for (HashRingNode node : newNodes) {
+            newNodeIds.add(node.getNodeId());
+        }
+
+        // Remove nodes that are no longer in the new list
+        List<HashRingNode> toRemove = new ArrayList<>();
+        for (HashRingNode node : nodeList) {
+            if (!newNodeIds.contains(node.getNodeId())) {
+                toRemove.add(node);
+            }
+        }
+        for (HashRingNode node : toRemove) {
+            removeNode(node);
+        }
+
+        // Add new nodes that weren't in the old list
+        Set<String> currentNodeIds = new HashSet<>();
+        for (HashRingNode node : nodeList) {
+            currentNodeIds.add(node.getNodeId());
+        }
+        for (HashRingNode node : newNodes) {
+            if (!currentNodeIds.contains(node.getNodeId())) {
+                addNode(node);
+            }
+        }
+
+        System.out.println("[HASHRING] Updated with " + nodeList.size() + " physical nodes and " + ring.size() + " virtual nodes");
+    }
+
+    /**
+     * Get all nodes currently in the ring.
+     */
+    public synchronized List<HashRingNode> getAllNodes() {
+        return new ArrayList<>(nodeList);
+    }
 
     public void printRing() {
         System.out.println("HashRing Nodes:");

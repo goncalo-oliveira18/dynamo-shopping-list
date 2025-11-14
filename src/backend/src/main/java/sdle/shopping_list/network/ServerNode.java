@@ -1,12 +1,5 @@
 package sdle.shopping_list.network;
 
-import sdle.shopping_list.database.DatabaseManager;
-import sdle.shopping_list.hashring.HashRing;
-import sdle.shopping_list.hashring.HashRingNode;
-
-import com.sun.net.httpserver.HttpServer;
-import com.sun.net.httpserver.HttpExchange;
-
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
@@ -16,16 +9,27 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+
+import sdle.shopping_list.database.DatabaseManager;
+import sdle.shopping_list.gossip.GossipManager;
+import sdle.shopping_list.gossip.GossipMessage;
+import sdle.shopping_list.hashring.HashRing;
+import sdle.shopping_list.hashring.HashRingNode;
+
 public class ServerNode {
 
     private final HashRingNode nodeInfo;
     private final DatabaseManager db;
     private final HashRing clusterRing;
+    private final GossipManager gossipManager;
 
-    public ServerNode(HashRingNode nodeInfo, String dbPath, HashRing clusterRing) {
+    public ServerNode(HashRingNode nodeInfo, String dbPath, HashRing clusterRing, List<HashRingNode> seedNodes) {
         this.nodeInfo = nodeInfo;
         this.db = new DatabaseManager(dbPath);
         this.clusterRing = clusterRing;
+        this.gossipManager = new GossipManager(nodeInfo, db, clusterRing, seedNodes);
     }
 
     /** Starts the node server */
@@ -36,9 +40,40 @@ public class ServerNode {
         server.createContext("/put", this::handlePut);
         server.createContext("/replica/put", this::handleReplicaPut);
         server.createContext("/get", this::handleGet);
+        server.createContext("/gossip", this::handleGossip);
 
-        server.setExecutor(null); // default executor
-        server.start();
+        new Thread(server::start).start();
+
+        // Start gossip protocol after server is running
+        gossipManager.start();
+    }
+
+    /** Handles gossip messages */
+    private void handleGossip(HttpExchange exchange) throws IOException {
+        if (!exchange.getRequestMethod().equalsIgnoreCase("POST")) {
+            exchange.sendResponseHeaders(405, -1);
+            return;
+        }
+
+        String json = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+        if (json.isEmpty()) {
+            exchange.sendResponseHeaders(400, -1);
+            return;
+        }
+
+        try {
+            GossipMessage incomingMsg = GossipMessage.fromJson(json);
+            
+            // Extract source node ID from the message (first entry is usually the sender)
+            String sourceNodeId = incomingMsg.getMembers().isEmpty() ? "unknown" : 
+                                  incomingMsg.getMembers().get(0).getNode().getNodeId();
+            
+            GossipMessage response = gossipManager.handleIncomingGossip(incomingMsg, sourceNodeId);
+            sendResponse(exchange, response.toJson());
+        } catch (IOException e) {
+            System.err.println("[ERROR] Failed to handle gossip: " + e.getMessage());
+            exchange.sendResponseHeaders(500, -1);
+        }
     }
 
     /** Handles client PUT requests */
@@ -70,6 +105,17 @@ public class ServerNode {
             return;
         }
 
+        // Check if coordinator is UP (via gossip manager)
+        List<HashRingNode> upNodes = gossipManager.getUpNodes();
+        boolean coordinatorIsUp = upNodes.stream()
+            .anyMatch(n -> n.getNodeId().equals(coordinator.getNodeId()));
+
+        if (!coordinatorIsUp) {
+            System.err.println("[ERROR] Coordinator " + coordinator.getNodeId() + " is not UP");
+            exchange.sendResponseHeaders(503, -1); // Service unavailable
+            return;
+        }
+
         if (!coordinator.equals(nodeInfo)) {
             // Not the coordinator: forward the PUT to the coordinator node
             System.out.println("[INFO] Forwarding PUT for key=" + key + " to coordinator=" + coordinator.getNodeId());
@@ -78,7 +124,6 @@ public class ServerNode {
                 sendResponse(exchange, resp);
             } catch (IOException e) {
                 System.err.println("[ERROR] Failed forwarding PUT to coordinator " + coordinator.getNodeId());
-                e.printStackTrace();
                 exchange.sendResponseHeaders(502, -1);
             }
             return;
@@ -90,7 +135,7 @@ public class ServerNode {
         db.put(key, json);
         System.out.println("[INFO] Stored key locally: " + key);
 
-        // Replicate asynchronously
+        // Replicate asynchronously (only to UP nodes)
         new Thread(() -> replicatePut(key, json)).start();
 
         sendResponse(exchange, "Stored key=" + key);
@@ -114,14 +159,14 @@ public class ServerNode {
         }
 
         int responseCode = con.getResponseCode();
-        if (responseCode == 200) {
-            try (var is = con.getInputStream()) {
-                return new String(is.readAllBytes(), StandardCharsets.UTF_8);
+        switch (responseCode) {
+            case 200 -> {
+                try (var is = con.getInputStream()) {
+                    return new String(is.readAllBytes(), StandardCharsets.UTF_8);
+                }
             }
-        } else if (responseCode == 404) {
-            throw new IOException("Coordinator returned 404");
-        } else {
-            throw new IOException("Coordinator responded with status code: " + responseCode);
+            case 404 -> throw new IOException("Coordinator returned 404");
+            default -> throw new IOException("Coordinator responded with status code: " + responseCode);
         }
     }
 
@@ -183,6 +228,17 @@ public class ServerNode {
                 return;
             }
         } else if (coordinator != null) {
+            // Check if coordinator is UP
+            List<HashRingNode> upNodes = gossipManager.getUpNodes();
+            boolean coordinatorIsUp = upNodes.stream()
+                .anyMatch(n -> n.getNodeId().equals(coordinator.getNodeId()));
+
+            if (!coordinatorIsUp) {
+                System.err.println("[ERROR] Coordinator " + coordinator.getNodeId() + " is not UP");
+                exchange.sendResponseHeaders(503, -1);
+                return;
+            }
+
             // Forward GET to coordinator
             try {
                 response = forwardGetRequest(coordinator, key);
@@ -210,30 +266,39 @@ public class ServerNode {
 
         int responseCode = con.getResponseCode();
 
-        if (responseCode == 200) {
-            try (var is = con.getInputStream()) {
-                return new String(is.readAllBytes(), "UTF-8");
+        switch (responseCode) {
+            case 200 -> {
+                try (var is = con.getInputStream()) {
+                    return new String(is.readAllBytes(), "UTF-8");
+                }
             }
-        } else if (responseCode == 404) {
-            throw new IOException("Key not found on coordinator");
-        } else {
-            throw new IOException("Coordinator responded with status code: " + responseCode);
+            case 404 -> throw new IOException("Key not found on coordinator");
+            default -> throw new IOException("Coordinator responded with status code: " + responseCode);
         }
     }
 
-    /** Replicates PUT to all other nodes asynchronously */
+    /** Replicates PUT to all UP nodes in preference list asynchronously */
     private void replicatePut(String key, String json) {
         List<HashRingNode> replicas = clusterRing.getPreferenceList(key);
+        List<HashRingNode> upNodes = gossipManager.getUpNodes();
 
         for (HashRingNode replica : replicas) {
             if (replica.getNodeId().equals(nodeInfo.getNodeId())) continue; // skip self
 
+            // Only replicate to UP nodes
+            boolean isUp = upNodes.stream()
+                .anyMatch(n -> n.getNodeId().equals(replica.getNodeId()));
+
+            if (!isUp) {
+                System.out.println("[WARN] Skipping replication to non-UP node: " + replica.getNodeId());
+                continue;
+            }
+
             new Thread(() -> {
                 try {
                     sendHttpReplicaPut(replica, key, json);
-                } catch (Exception e) {
+                } catch (IOException e) {
                     System.err.println("[ERROR] Failed to replicate key=" + key + " to node " + replica.getNodeId());
-                    e.printStackTrace();
                 }
             }).start();
         }
@@ -263,6 +328,13 @@ public class ServerNode {
         }
 
         con.disconnect();
+    }
+
+     /** Graceful shutdown */
+    public void shutdown() {
+        System.out.println("[INFO] Shutting down node " + nodeInfo.getNodeId());
+        gossipManager.shutdown();
+        db.close();
     }
 
     /** Utility: send response */

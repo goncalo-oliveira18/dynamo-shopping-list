@@ -1,0 +1,61 @@
+package sdle.shopping_list.gossip;
+
+import sdle.shopping_list.hashring.HashRingNode;
+import com.google.gson.Gson;
+
+/**
+ * Represents a node's membership information including its state and heartbeat.
+ */
+public class MembershipEntry {
+    private HashRingNode node;
+    private MembershipState state;
+    private long heartbeat;  // Logical clock / version
+    private long lastUpdated; // System timestamp for local tracking
+
+    public MembershipEntry(HashRingNode node, MembershipState state, long heartbeat) {
+        this.node = node;
+        this.state = state;
+        this.heartbeat = heartbeat;
+        this.lastUpdated = System.currentTimeMillis();
+    }
+
+    // Getters and setters
+    public HashRingNode getNode() { return node; }
+    public void setNode(HashRingNode node) { this.node = node; }
+    
+    public MembershipState getState() { return state; }
+    public void setState(MembershipState state) { this.state = state; }
+    
+    public long getHeartbeat() { return heartbeat; }
+    public void setHeartbeat(long heartbeat) { this.heartbeat = heartbeat; }
+    
+    public long getLastUpdated() { return lastUpdated; }
+    public void setLastUpdated(long lastUpdated) { this.lastUpdated = lastUpdated; }
+
+    /**
+     * Returns true if this entry is newer than the other entry.
+     * Used during gossip merge to determine which version to keep.
+     */
+    public boolean isNewerThan(MembershipEntry other) {
+        if (other == null) return true;
+        if (this.heartbeat != other.heartbeat) {
+            return this.heartbeat > other.heartbeat;
+        }
+        // If heartbeats are equal, prefer UP > SUSPECT > LEAVING
+        return this.state.ordinal() < other.state.ordinal();
+    }
+
+    public String toJson() {
+        return new Gson().toJson(this);
+    }
+
+    public static MembershipEntry fromJson(String json) {
+        return new Gson().fromJson(json, MembershipEntry.class);
+    }
+
+    @Override
+    public String toString() {
+        return "MembershipEntry{nodeId=" + node.getNodeId() + 
+               ", state=" + state + ", heartbeat=" + heartbeat + "}";
+    }
+}
