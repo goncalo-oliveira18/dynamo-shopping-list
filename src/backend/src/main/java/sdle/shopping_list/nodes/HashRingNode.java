@@ -22,12 +22,14 @@ public class HashRingNode {
     private final DatabaseManager db;
     private final HashRing clusterRing;
     private final HashRingNodeInfo hashRingNodeInfo;
+    private final Boolean isSeedNode;
 
 
-    public HashRingNode( HashRingNodeInfo hashRingInfo, String dbPath, HashRing clusterRing) {
+    public HashRingNode( HashRingNodeInfo hashRingInfo, String dbPath, HashRing clusterRing, Boolean isSeedNode) {
         this.hashRingNodeInfo = hashRingInfo;
         this.db = new DatabaseManager(dbPath);
         this.clusterRing = clusterRing;
+        this.isSeedNode = isSeedNode;
     }
 
     public HashRingNodeInfo getHashRingNodeInfo() {
@@ -69,66 +71,22 @@ public class HashRingNode {
             return;
         }
 
-        HashRingNodeInfo coordinator = clusterRing.getCoordinator(key);
+        List<HashRingNodeInfo> preferenceList = clusterRing.getPreferenceList(key);
 
-        if (coordinator == null) {
-            exchange.sendResponseHeaders(404, -1);
-            return;
+        Boolean belongsToPreferenceList = preferenceList.contains(this.getHashRingNodeInfo());
+
+        if (belongsToPreferenceList) {
+            // Store locally
+            db.put(key, json);
+            System.out.println("[INFO] Stored key locally: " + key);
+
+            // Replicate asynchronously
+            new Thread(() -> replicatePut(key, json)).start();
+
+            sendResponse(exchange, "Stored key=" + key);
         }
 
-        if (!coordinator.equals(this.getHashRingNodeInfo())) {
-            // Not the coordinator: forward the PUT to the coordinator node
-            System.out.println("[INFO] Forwarding PUT for key=" + key + " to coordinator=" + coordinator.getNodeId());
-            try {
-                String resp = forwardPutToCoordinator(coordinator, key, json);
-                sendResponse(exchange, resp);
-            } catch (IOException e) {
-                System.err.println("[ERROR] Failed forwarding PUT to coordinator " + coordinator.getNodeId());
-                e.printStackTrace();
-                exchange.sendResponseHeaders(502, -1);
-            }
-            return;
-        }
 
-        System.out.println("[INFO] PUT received: key=" + key + ", value=" + json);
-
-        // Store locally
-        db.put(key, json);
-        System.out.println("[INFO] Stored key locally: " + key);
-
-        // Replicate asynchronously
-        new Thread(() -> replicatePut(key, json)).start();
-
-        sendResponse(exchange, "Stored key=" + key);
-    }
-
-    /** Forwards a client PUT to the coordinator node and returns the coordinator response body */
-    private String forwardPutToCoordinator(HashRingNodeInfo coordinator, String key, String json) throws IOException {
-        String encKey = URLEncoder.encode(key, StandardCharsets.UTF_8.toString());
-        String urlString = "http://" + coordinator.getAddress() + ":" + coordinator.getPort() + "/put?key=" + encKey;
-        URL url = new URL(urlString);
-
-        HttpURLConnection con = (HttpURLConnection) url.openConnection();
-        con.setRequestMethod("PUT");
-        con.setDoOutput(true);
-        con.setRequestProperty("Content-Type", "application/json");
-        con.setConnectTimeout(2000);
-        con.setReadTimeout(2000);
-
-        try (OutputStream os = con.getOutputStream()) {
-            os.write(json.getBytes(StandardCharsets.UTF_8));
-        }
-
-        int responseCode = con.getResponseCode();
-        if (responseCode == 200) {
-            try (var is = con.getInputStream()) {
-                return new String(is.readAllBytes(), StandardCharsets.UTF_8);
-            }
-        } else if (responseCode == 404) {
-            throw new IOException("Coordinator returned 404");
-        } else {
-            throw new IOException("Coordinator responded with status code: " + responseCode);
-        }
     }
 
     /** Handles internal replication PUT requests
@@ -177,10 +135,11 @@ public class HashRingNode {
             return;
         }
 
-        HashRingNodeInfo coordinator = clusterRing.getCoordinator(key);
-        String response;
+        List<HashRingNodeInfo> preferenceList = clusterRing.getPreferenceList(key);
 
-        if (coordinator != null && coordinator.equals(this.getHashRingNodeInfo())) {
+        Boolean belongsToPreferenceList = preferenceList.contains(this.getHashRingNodeInfo());
+        String response = "";
+        if (belongsToPreferenceList) {
             // I am the coordinator for this key
             String value = db.get(key);
             if (value != null) {
@@ -215,6 +174,35 @@ public class HashRingNode {
             }).start();
         }
     }
+
+    private String forwardPutToCoordinator(HashRingNodeInfo coordinator, String key, String json) throws IOException {
+        String encKey = URLEncoder.encode(key, StandardCharsets.UTF_8.toString());
+        String urlString = "http://" + coordinator.getAddress() + ":" + coordinator.getPort() + "/put?key=" + encKey;
+        URL url = new URL(urlString);
+
+        HttpURLConnection con = (HttpURLConnection) url.openConnection();
+        con.setRequestMethod("PUT");
+        con.setDoOutput(true);
+        con.setRequestProperty("Content-Type", "application/json");
+        con.setConnectTimeout(2000);
+        con.setReadTimeout(2000);
+
+        try (OutputStream os = con.getOutputStream()) {
+            os.write(json.getBytes(StandardCharsets.UTF_8));
+        }
+
+        int responseCode = con.getResponseCode();
+        if (responseCode == 200) {
+            try (var is = con.getInputStream()) {
+                return new String(is.readAllBytes(), StandardCharsets.UTF_8);
+            }
+        } else if (responseCode == 404) {
+            throw new IOException("Coordinator returned 404");
+        } else {
+            throw new IOException("Coordinator responded with status code: " + responseCode);
+        }
+    }
+
 
     /** Sends HTTP PUT request to another node’s /replica/put endpoint */
     private void sendHttpReplicaPut(HashRingNodeInfo replica, String key, String json) throws IOException {
