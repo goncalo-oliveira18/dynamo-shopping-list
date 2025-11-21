@@ -231,7 +231,6 @@ public class GossipManager {
             }
             
             MembershipEntry existing = membershipTable.get(nodeId);
-
             if (existing == null || incoming.isNewerThan(existing)) {
                 membershipTable.put(nodeId, incoming);
                 changed = true;
@@ -280,7 +279,7 @@ public class GossipManager {
     /**
      * Update a single membership entry in both the database and the membership table.
      */
-    private void updateMembershipState(MembershipEntry entry, MembershipState newState) {
+    public void updateMembershipState(MembershipEntry entry, MembershipState newState) {
         entry.setState(newState);
         entry.incrementHeartbeat();
         db.putMembership(entry.getNode().getNodeId(), entry.toJson());
@@ -327,5 +326,10 @@ public class GossipManager {
 
     public Map<String, MembershipEntry> getMembershipTable() {
         return new HashMap<>(membershipTable);
+    }
+
+    // HACK: For testing purposes: add entry directly
+    public void addToMembershipTable(String nodeId, MembershipEntry entry){
+        membershipTable.put(nodeId, entry);
     }
 }
