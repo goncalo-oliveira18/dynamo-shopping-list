@@ -26,7 +26,7 @@ export class AWSet {
 
     // Merges the current set with another AWSet, ensuring causal consistency.
     merge(other) {
-        merged = new Set(this.elements);
+        const merged = new Set(this.elements);
 
         // Add elements from the other set that this replica has not seen.
         for (const e of other.elements) {

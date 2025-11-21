@@ -6,15 +6,16 @@ export class GCounter {
     }
 
     increment() {
-        this.counters.set(nodeId, this.counters.get(nodeId) + 1);
+        this.counters.set(this.nodeId, this.counters.get(this.nodeId) + 1);
     }
 
     increment(amount) {
-        this.counters.set(nodeId, this.counters.get(nodeId) + amount);
+        this.counters.set(this.nodeId, this.counters.get(this.nodeId) + amount);
     }
 
     getValue() {
-        return this.counters.values().reduce((sum, number) => sum + number);
+        console.log([...this.counters.values()])
+        return [...this.counters.values()].reduce((sum, number) => sum + number);
     }
 
     merge(other) {
