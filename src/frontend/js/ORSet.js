@@ -1,5 +1,5 @@
-import { Dot } from "Dot.js"
-import { DotValue } from "DotValue.js"
+import { Dot } from "./Dot.js"
+import { DotValue } from "./DotValue.js"
 
 export class ORSet {
     constructor(replicaId) {

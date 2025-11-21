@@ -1,12 +1,9 @@
 export class Dot {
-    constructor() {
-        this.versions = new Map();
-    }
-
-    constructor(versions) {
+    constructor(versions=null) {
         if (versions !== null) {
             this.versions = versions;
         }
+        else this.versions = new Map();
     }
 
     getAll() {
@@ -21,7 +18,7 @@ export class Dot {
         let next;
         if (this.versions.has(replicaId)) next = this.versions.get(replicaId) + 1;
         else next = 0;
-        versions.set(replicaId, next);
+        this.versions.set(replicaId, next);
         return next;
     }
 

@@ -1,5 +1,5 @@
-import { PNCounter } from "PNCounter.js"
-import { LWWRegister } from "LWWRegister.js"
+import { PNCounter } from "./PNCounter.js"
+import { LWWRegister } from "./LWWRegister.js"
 
 /**
  * A CRDT representation of a shopping list item.

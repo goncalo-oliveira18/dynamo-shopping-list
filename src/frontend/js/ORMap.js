@@ -1,4 +1,4 @@
-import { ORSet } from "ORSet.js"
+import { ORSet } from "./ORSet.js"
 
 export class ORMap {
     constructor(replicaId) {

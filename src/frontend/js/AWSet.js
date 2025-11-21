@@ -1,5 +1,5 @@
-import { Dot } from "Dot.js"
-import { DotValue } from "DotValue.js"
+import { Dot } from "./Dot.js"
+import { DotValue } from "./DotValue.js"
 
 export class AWSet {
     constructor(replicaId) {
@@ -10,18 +10,18 @@ export class AWSet {
 
     // Adds a value to the set, associating it with the current replica's next event counter.
     add(value) {
-        const counter = dot.increment(this.replicaId);
+        const counter = this.dot.increment(this.replicaId);
         this.elements.add(new DotValue(this.replicaId, counter, value));
     }
 
     // Removes all occurrences of the specified value from the set.
     remove(value) {
-        this.elements = Set([...this.elements].filter(e => e.value != value));
+        this.elements = new Set([...this.elements].filter(e => e.value != value));
     }
 
     // Retrieves the current set of values, excluding metadata.
     getValues() {
-        return Set([...this.elements].map(e => e.value));
+        return new Set([...this.elements].map(e => e.value));
     }
 
     // Merges the current set with another AWSet, ensuring causal consistency.

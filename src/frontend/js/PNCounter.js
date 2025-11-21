@@ -1,4 +1,4 @@
-import { GCounter } from "GCounter.js"
+import { GCounter } from "./GCounter.js"
 
 export class PNCounter {
     constructor(nodeId) {
