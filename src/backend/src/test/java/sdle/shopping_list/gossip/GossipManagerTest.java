@@ -243,4 +243,208 @@ class GossipManagerTest {
         assertEquals("node2", stored.getNode().getNodeId());
         assertEquals(MembershipState.UP, stored.getState());
     }
+    @Test
+    void testLoadingFromDatabaseMarksAsSuspect() {
+        // Pre-populate database with membership entries
+        HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 3, 1);
+        MembershipEntry entry2 = new MembershipEntry(node2, MembershipState.UP, 5);
+        db.putMembership("node2", entry2.toJson());
+        
+        List<HashRingNode> seedNodes = new ArrayList<>();
+        gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
+        
+        Map<String, MembershipEntry> membership = gossipManager.getMembershipTable();
+        
+        // node2 should be loaded as SUSPECT (not UP)
+        assertTrue(membership.containsKey("node2"));
+        assertEquals(MembershipState.SUSPECT, membership.get("node2").getState());
+    }
+
+    @Test
+    void testSeedNodesOverrideDatabaseEntries() {
+        // Pre-populate database with node2 as SUSPECT
+        HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 3, 1);
+        MembershipEntry entry2 = new MembershipEntry(node2, MembershipState.SUSPECT, 5);
+        db.putMembership("node2", entry2.toJson());
+        
+        // But include node2 in seed nodes
+        List<HashRingNode> seedNodes = List.of(node2);
+        gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
+        
+        Map<String, MembershipEntry> membership = gossipManager.getMembershipTable();
+        
+        // node2 should be UP (seed nodes override DB)
+        assertEquals(MembershipState.UP, membership.get("node2").getState());
+    }
+
+    @Test
+    void testDownNodesIgnoredFromDatabase() {
+        // Pre-populate database with DOWN node
+        HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 3, 1);
+        MembershipEntry entry2 = new MembershipEntry(node2, MembershipState.DOWN, 5);
+        db.putMembership("node2", entry2.toJson());
+        
+        List<HashRingNode> seedNodes = new ArrayList<>();
+        gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
+        
+        Map<String, MembershipEntry> membership = gossipManager.getMembershipTable();
+        
+        // node2 should NOT be in membership table (DOWN nodes ignored)
+        assertFalse(membership.containsKey("node2"));
+        assertEquals(1, membership.size()); // Only self
+    }
+
+    @Test
+    void testLeavingNodesIgnoredFromDatabase() {
+        // Pre-populate database with LEAVING node
+        HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 3, 1);
+        MembershipEntry entry2 = new MembershipEntry(node2, MembershipState.LEAVING, 5);
+        db.putMembership("node2", entry2.toJson());
+        
+        List<HashRingNode> seedNodes = new ArrayList<>();
+        gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
+        
+        Map<String, MembershipEntry> membership = gossipManager.getMembershipTable();
+        
+        // node2 should NOT be in membership table (LEAVING nodes ignored)
+        assertFalse(membership.containsKey("node2"));
+        assertEquals(1, membership.size()); // Only self
+    }
+
+    @Test
+    void testUpdateMembershipState() {
+        List<HashRingNode> seedNodes = new ArrayList<>();
+        gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
+        
+        // Add node2
+        HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 3, 1);
+        MembershipEntry entry2 = new MembershipEntry(node2, MembershipState.UP, 5);
+        gossipManager.addToMembershipTable("node2", entry2);
+        
+        // Update state to SUSPECT
+        gossipManager.updateMembershipState(entry2, MembershipState.SUSPECT);
+        
+        // Check it was updated
+        assertEquals(MembershipState.SUSPECT, entry2.getState());
+        assertEquals(6, entry2.getHeartbeat()); // Heartbeat should increment
+        
+        // Check it was persisted
+        String stored = db.getMembership("node2");
+        MembershipEntry storedEntry = MembershipEntry.fromJson(stored);
+        assertEquals(MembershipState.SUSPECT, storedEntry.getState());
+        assertEquals(6, storedEntry.getHeartbeat());
+    }
+
+    @Test
+    void testPromotingDownToUp() {
+        List<HashRingNode> seedNodes = new ArrayList<>();
+        gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
+        
+        // Add node2 as DOWN
+        HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 3, 1);
+        MembershipEntry entry2 = new MembershipEntry(node2, MembershipState.DOWN, 5);
+        gossipManager.addToMembershipTable("node2", entry2);
+        
+        // Receive gossip from node2 (it's alive!)
+        gossipManager.handleIncomingGossip(new GossipMessage(new ArrayList<>()), "node2");
+        
+        // Should be promoted to UP
+        Map<String, MembershipEntry> membership = gossipManager.getMembershipTable();
+        assertEquals(MembershipState.UP, membership.get("node2").getState());
+    }
+
+    @Test
+    void testMergingMultipleNodesAtOnce() {
+        List<HashRingNode> seedNodes = new ArrayList<>();
+        gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
+        
+        // Create gossip with multiple new nodes
+        HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 3, 1);
+        HashRingNode node3 = new HashRingNode("node3", "localhost", 8082, 3, 1);
+        HashRingNode node4 = new HashRingNode("node4", "localhost", 8083, 3, 1);
+        
+        List<MembershipEntry> entries = List.of(
+            new MembershipEntry(node2, MembershipState.UP, 1),
+            new MembershipEntry(node3, MembershipState.UP, 1),
+            new MembershipEntry(node4, MembershipState.UP, 1)
+        );
+        
+        GossipMessage msg = new GossipMessage(entries);
+        gossipManager.handleIncomingGossip(msg, "node2");
+        
+        Map<String, MembershipEntry> membership = gossipManager.getMembershipTable();
+        
+        // All nodes should be added
+        assertEquals(4, membership.size()); // self + 3 new nodes
+        assertTrue(membership.containsKey("node2"));
+        assertTrue(membership.containsKey("node3"));
+        assertTrue(membership.containsKey("node4"));
+    }
+
+    @Test
+    void testApplicationKeysAreNotAffectedByMembershipKeys() {
+        List<HashRingNode> seedNodes = new ArrayList<>();
+        gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
+        
+        // Add application keys
+        db.put("shopping_list_1", "{\"items\":[]}");
+        db.put("shopping_list_2", "{\"items\":[]}");
+        
+        // Membership operations shouldn't affect application keys
+        HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 3, 1);
+        MembershipEntry entry2 = new MembershipEntry(node2, MembershipState.UP, 1);
+        
+        GossipMessage msg = new GossipMessage(List.of(entry2));
+        gossipManager.handleIncomingGossip(msg, "node2");
+        
+        // Application keys should still exist
+        assertNotNull(db.get("shopping_list_1"));
+        assertNotNull(db.get("shopping_list_2"));
+        
+        // And should be in the application keys list
+        List<String> appKeys = db.listApplicationKeys();
+        assertEquals(2, appKeys.size());
+        assertTrue(appKeys.contains("shopping_list_1"));
+        assertTrue(appKeys.contains("shopping_list_2"));
+    }
+
+    @Test
+    void testMembershipPersistence() {
+        List<HashRingNode> seedNodes = new ArrayList<>();
+        gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
+        
+        // Add node2
+        HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 3, 1);
+        MembershipEntry entry2 = new MembershipEntry(node2, MembershipState.UP, 1);
+        
+        gossipManager.handleIncomingGossip(new GossipMessage(List.of(entry2)), "node2");
+        
+        // Check it was persisted
+        String storedJson = db.getMembership("node2");
+        assertNotNull(storedJson);
+        
+        MembershipEntry stored = MembershipEntry.fromJson(storedJson);
+        assertEquals("node2", stored.getNode().getNodeId());
+        assertEquals(MembershipState.UP, stored.getState());
+    }
+
+    @Test
+    void testSelfNodeAlwaysUp() {
+        List<HashRingNode> seedNodes = new ArrayList<>();
+        gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
+        
+        Map<String, MembershipEntry> membership = gossipManager.getMembershipTable();
+        
+        // Self should always be UP
+        assertTrue(membership.containsKey("node1"));
+        assertEquals(MembershipState.UP, membership.get("node1").getState());
+        
+        // Try to add self as SUSPECT through gossip (should be ignored)
+        MembershipEntry suspectSelf = new MembershipEntry(selfNode, MembershipState.SUSPECT, 999);
+        gossipManager.handleIncomingGossip(new GossipMessage(List.of(suspectSelf)), "node2");
+        
+        // Self should still be UP
+        assertEquals(MembershipState.UP, membership.get("node1").getState());
+    }
+
 }
