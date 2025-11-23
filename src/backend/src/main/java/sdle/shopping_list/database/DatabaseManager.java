@@ -4,7 +4,9 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import org.rocksdb.CompressionType;
@@ -80,6 +82,26 @@ public class DatabaseManager {
     /** Close DB (call on shutdown) */
     public void close() {
         db.close();
+    }
+
+    /**
+     * List all application keys (non-membership keys).
+     * Returns a list of all keys that don't start with the membership prefix.
+     */
+    public List<String> listApplicationKeys() {
+        List<String> appKeys = new ArrayList<>();
+        try (RocksIterator it = db.newIterator()) {
+            it.seekToFirst();
+            while (it.isValid()) {
+                String key = decode(it.key());
+                // Only include keys that are NOT membership keys
+                if (!key.startsWith(MEMBERSHIP_PREFIX)) {
+                    appKeys.add(key);
+                }
+                it.next();
+            }
+        }
+        return appKeys;
     }
 
     // Membership Operations (stored with prefix "__membership__/")

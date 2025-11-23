@@ -8,8 +8,10 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
@@ -218,6 +220,7 @@ public class GossipManager {
      */
     private synchronized void mergeGossip(GossipMessage incomingMsg, String sourceNodeId) {
         boolean changed = false;
+        Set<String> newlyAddedNodes = new HashSet<>();
         System.out.println("[GOSSIP] Merging gossip from " + sourceNodeId);
         
 
@@ -231,10 +234,19 @@ public class GossipManager {
             }
             
             MembershipEntry existing = membershipTable.get(nodeId);
+            
+            // Check if this is a new UP node
+            boolean isNewUpNode = (existing == null || existing.getState() != MembershipState.UP) 
+                                  && incoming.getState() == MembershipState.UP;
+            
             if (existing == null || incoming.isNewerThan(existing)) {
                 membershipTable.put(nodeId, incoming);
                 changed = true;
                 System.out.println("[GOSSIP] Updated membership: " + incoming);
+                
+                if (isNewUpNode) {
+                    newlyAddedNodes.add(nodeId);
+                }
             }
         }
 
@@ -245,12 +257,112 @@ public class GossipManager {
             if (source != null && (source.getState() == MembershipState.SUSPECT || source.getState() == MembershipState.DOWN)) {
                 updateMembershipState(source, MembershipState.UP);
                 System.out.println("[GOSSIP] Promoted " + sourceNodeId + " to UP");
+                newlyAddedNodes.add(sourceNodeId);
+                changed = true;
             }
         }
 
         if (changed) {
             updateHashRing();
             persistMembership();
+            
+            // Handle key redistribution for newly added UP nodes
+            if (!newlyAddedNodes.isEmpty()) {
+                handleNewNodesJoined(newlyAddedNodes);
+            }
+        }
+    }
+
+    /**
+     * Handle key redistribution when new nodes join the cluster.
+     * For each key we own, check if it should be transferred to the new node.
+     */
+    private void handleNewNodesJoined(Set<String> newNodeIds) {
+        System.out.println("[GOSSIP] Handling key redistribution for new nodes: " + newNodeIds);
+        
+        // Get all application keys (non-membership keys) from database
+        List<String> allKeys = db.listApplicationKeys();
+        System.out.println("[GOSSIP] Total application keys to check: " + allKeys.size());
+        for (String key : allKeys) {
+            // Get the new preference list for this key
+            List<HashRingNode> newPreferenceList = hashRing.getPreferenceList(key);
+            
+            if (newPreferenceList.isEmpty()) {
+                System.out.println("[GOSSIP] Preference list is empty for key '" + key + "'");
+                continue;
+            }
+            
+            // Check if any of the nodes in the new preference list are newly added
+            boolean prefListContainsNewNode = newPreferenceList.stream()
+                .anyMatch(node -> newNodeIds.contains(node.getNodeId()));
+            
+            if (!prefListContainsNewNode) {
+                System.out.println("[GOSSIP] Key '" + key + "' is not affected by new nodes");
+                continue; // This key is not affected by the new nodes
+            }
+            
+            // Check if we (self) are still in the preference list
+            boolean selfInPrefList = newPreferenceList.stream()
+                .anyMatch(node -> node.getNodeId().equals(selfNode.getNodeId()));
+            
+            if (!selfInPrefList) {
+                // We are no longer in the preference list, delete the key
+                System.out.println("[GOSSIP] Deleting key '" + key + "' - no longer in preference list");
+                db.delete(key);
+                // TODO: Check if there is no problem in not transfering keys when self is not in new pref list (e.g if 3 new nodes join at once)
+                // For now, transfer even if not in the list anymore
+                // continue;
+            }
+            
+            // All the nodes that remain in the preference list will transfer the key to the new nodes
+            // TODO: Optimize so only one node transfers the key? (Coordinator - need efficient logic to know which keys is coordinating)
+            // TODO: Or CRDT logic in replica PUT 
+            // Find which new node(s) should receive this key
+            for (HashRingNode node : newPreferenceList) {
+                if (newNodeIds.contains(node.getNodeId())) {
+                    // Transfer key to new node
+                    String value = db.get(key);
+                    if (value != null) {
+                        transferKeyToNode(node, key, value);
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Transfer a key-value pair to another node via replica PUT.
+     */
+    private void transferKeyToNode(HashRingNode targetNode, String key, String value) {
+        System.out.println("[GOSSIP] Transferring key '" + key + "' to node " + targetNode.getNodeId());
+        
+        try {
+            String urlString = "http://" + targetNode.getNodeAddress() + ":" + 
+                             targetNode.getNodePort() + "/replica/put?key=" + key;
+            URL url = new URL(urlString);
+            
+            HttpURLConnection con = (HttpURLConnection) url.openConnection();
+            con.setRequestMethod("PUT");
+            con.setDoOutput(true);
+            con.setRequestProperty("Content-Type", "application/json");
+            con.setConnectTimeout(2000);
+            con.setReadTimeout(2000);
+
+            try (OutputStream os = con.getOutputStream()) {
+                os.write(value.getBytes(StandardCharsets.UTF_8));
+            }
+
+            int responseCode = con.getResponseCode();
+            if (responseCode == 200) {
+                System.out.println("[GOSSIP] Successfully transferred key '" + key + "' to " + targetNode.getNodeId());
+            } else {
+                System.err.println("[GOSSIP] Failed to transfer key '" + key + "' to " + 
+                                 targetNode.getNodeId() + " - HTTP " + responseCode);
+            }
+            con.disconnect();
+        } catch (IOException e) {
+            System.err.println("[GOSSIP] Error transferring key '" + key + "' to " + 
+                             targetNode.getNodeId() + ": " + e.getMessage());
         }
     }
 

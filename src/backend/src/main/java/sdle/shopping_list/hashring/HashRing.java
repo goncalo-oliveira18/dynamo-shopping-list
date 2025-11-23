@@ -122,4 +122,25 @@ public class HashRing {
     public void setReplicationFactor(int replicationFactor) {
         this.replicationFactor = replicationFactor;
     }
+
+    /**
+     * Return the subset of given keys for which the specified nodeId is the coordinator.
+     * For each key compute its hash and directly lookup the ring entry
+     * O(m log n).
+     * Not used currently...
+     */
+    public synchronized List<String> getCoordinatorKeysForNode(String nodeId, List<String> keys) {
+        List<String> coordinatorKeys = new ArrayList<>();
+        if (ring.isEmpty() || keys == null || keys.isEmpty()) return coordinatorKeys;
+
+        for (String key : keys) {
+            int hash = hasher.computeHash(key);
+            var entry = ring.ceilingEntry(hash);
+            if (entry == null) entry = ring.firstEntry();
+            if (entry != null && nodeId.equals(entry.getValue().getNodeId())) {
+                coordinatorKeys.add(key);
+            }
+        }
+        return coordinatorKeys;
+    }
 }
