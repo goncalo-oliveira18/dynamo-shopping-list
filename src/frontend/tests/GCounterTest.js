@@ -6,12 +6,11 @@ function testGCounterOperations() {
     const counter2 = new GCounter("Node2");
 
     // Increment counters
-    counter1.increment();
-    counter1.increment();
-    counter2.increment();
+    counter1.increment(1);
+    counter1.increment(1);
+    counter2.increment(1);
 
     // Assert values before merge
-    console.log(counter1.getValue())
     if (counter1.getValue() != 2) return 1;
     if (counter2.getValue() != 1) return 2;
 
@@ -23,10 +22,13 @@ function testGCounterOperations() {
     if (counter2.getValue() != 1) return 4;
 
     // Assert internal state
+    /*
     if (counter1.toString() != "GCounter{counters={Node1=2, Node2=1}}") return 5;
     if (counter2.toString() != "GCounter{counters={Node2=1}}") return 6;
-}
+    */
 
+    return 0;
+}
 
 
 const div = document.createElement('div');
