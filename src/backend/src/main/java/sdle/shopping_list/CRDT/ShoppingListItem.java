@@ -16,18 +16,21 @@ public class ShoppingListItem {
     private final PNCounter<Integer> target;
     private final PNCounter<Integer> acquired;
     private final LWWRegister<Boolean> checked;
+    private final ItemType itemType;
 
-    public ShoppingListItem(int replicaId) {
+    public ShoppingListItem(int replicaId, ItemType itemType) {
         this.target = new PNCounter<>(replicaId);
         this.acquired = new PNCounter<>(replicaId);
         this.checked = new LWWRegister<>(false);
+        this.itemType = itemType;
     }
 
     // Copy constructor (useful for merge results)
-    public ShoppingListItem(PNCounter<Integer> target, PNCounter<Integer> acquired, LWWRegister<Boolean> checked) {
+    public ShoppingListItem(PNCounter<Integer> target, PNCounter<Integer> acquired, LWWRegister<Boolean> checked, ItemType itemType) {
         this.target = target;
         this.acquired = acquired;
         this.checked = checked;
+        this.itemType = itemType;
     }
 
     /** Increase the target quantity */
@@ -80,6 +83,10 @@ public class ShoppingListItem {
         return checked.getValue();
     }
 
+    public ItemType getItemType() {
+        return itemType;
+    }
+
     @Override
     public String toString() {
         return "ShoppingListItem{" +
@@ -102,4 +109,10 @@ public class ShoppingListItem {
     public int hashCode() {
         return Objects.hash(target, acquired, checked);
     }
+
+    public enum ItemType {
+        CHECKBOX,
+        QUANTITY
+    }
+
 }
