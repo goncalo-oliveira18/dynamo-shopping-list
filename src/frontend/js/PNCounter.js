@@ -6,17 +6,21 @@ export class PNCounter {
         this.negativeCounter = new GCounter(nodeId);
     }
 
+    /*
     increment() {
         this.positiveCounter.increment();
     }
+    */
 
     increment(amount) {
         this.positiveCounter.increment(amount);
     }
 
+    /*
     decrement() {
         this.negativeCounter.increment();
     }
+    */
 
     decrement(amount) {
         this.negativeCounter.increment(amount);
