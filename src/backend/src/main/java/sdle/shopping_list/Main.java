@@ -9,7 +9,7 @@ public class Main {
     public static void main(String[] args) throws Exception {
         if (args.length < 4) {
             System.err.println("Usage: java Main <nodeType> <nodeId> <port> <fullNodeList>");
-            System.err.println("nodeType: server | proxy");
+            System.err.println("nodeType: server");
             System.err.println("fullNodeList: comma-separated list of nodeId:port for all servers in cluster");
             System.exit(1);
         }

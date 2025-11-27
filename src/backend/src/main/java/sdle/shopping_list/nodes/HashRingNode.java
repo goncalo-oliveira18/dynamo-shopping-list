@@ -1,5 +1,6 @@
 package sdle.shopping_list.nodes;
 
+import sdle.shopping_list.CRDT.ShoppingList;
 import sdle.shopping_list.database.DatabaseManager;
 import sdle.shopping_list.hashring.HashRing;
 
@@ -51,73 +52,101 @@ public class HashRingNode {
 
     /** Handles client PUT requests */
     private void handlePut(HttpExchange exchange) throws IOException {
-        if (!exchange.getRequestMethod().equalsIgnoreCase("PUT")) {
-            exchange.sendResponseHeaders(405, -1);
-            return;
+        try {
+            if (!exchange.getRequestMethod().equalsIgnoreCase("PUT")) {
+                exchange.sendResponseHeaders(405, -1);
+                return;
+            }
+
+            String query = exchange.getRequestURI().getQuery();
+            String key = getQueryParam(query, "key");
+
+            if (key == null) {
+                exchange.sendResponseHeaders(400, -1);
+                return;
+            }
+
+            String json = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            if (json.isEmpty()) {
+                exchange.sendResponseHeaders(400, -1);
+                return;
+            }
+
+            List<HashRingNodeInfo> preferenceList = clusterRing.getPreferenceList(key);
+            Boolean belongsToPreferenceList = preferenceList.contains(this.getHashRingNodeInfo());
+
+            if (belongsToPreferenceList) {
+                ShoppingList clientList = ShoppingList.fromJson(json);
+                String existingJson = db.get(key);
+                if (existingJson != null) {
+                    ShoppingList existingList = ShoppingList.fromJson(existingJson);
+                    existingList.merge(clientList);
+                    json = existingList.toJson();
+                }
+                db.put(key, json);
+
+                System.out.println("[INFO] Stored key locally: " + key);
+
+                String finalJson = json;
+                new Thread(() -> replicatePut(key, finalJson)).start();
+
+                sendResponse(exchange, "Stored key=" + key);
+            }
+        } catch (Exception e) {
+            e.printStackTrace();
+            exchange.sendResponseHeaders(500, -1);
         }
-
-        String query = exchange.getRequestURI().getQuery();
-        String key = getQueryParam(query, "key");
-
-        if (key == null) {
-            exchange.sendResponseHeaders(400, -1);
-            return;
-        }
-
-        // Read body first (we may forward it to the coordinator)
-        String json = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
-        if (json.isEmpty()) {
-            exchange.sendResponseHeaders(400, -1);
-            return;
-        }
-
-        List<HashRingNodeInfo> preferenceList = clusterRing.getPreferenceList(key);
-
-        Boolean belongsToPreferenceList = preferenceList.contains(this.getHashRingNodeInfo());
-
-        if (belongsToPreferenceList) {
-            // Store locally
-            db.put(key, json);
-            System.out.println("[INFO] Stored key locally: " + key);
-
-            // Replicate asynchronously
-            new Thread(() -> replicatePut(key, json)).start();
-
-            sendResponse(exchange, "Stored key=" + key);
-        }
-
-
     }
+
 
     /** Handles internal replication PUT requests
      *  This wont be http request in a real system, but for simplicity we use HTTP here
      * */
     private void handleReplicaPut(HttpExchange exchange) throws IOException {
-        if (!exchange.getRequestMethod().equalsIgnoreCase("PUT")) {
-            exchange.sendResponseHeaders(405, -1);
-            return;
+        try {
+            if (!exchange.getRequestMethod().equalsIgnoreCase("PUT")) {
+                exchange.sendResponseHeaders(405, -1);
+                return;
+            }
+
+            String query = exchange.getRequestURI().getQuery();
+            String key = getQueryParam(query, "key");
+
+            if (key == null) {
+                exchange.sendResponseHeaders(400, -1);
+                return;
+            }
+
+            String json = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            if (json.isEmpty()) {
+                exchange.sendResponseHeaders(400, -1);
+                return;
+            }
+
+            List<HashRingNodeInfo> preferenceList = clusterRing.getPreferenceList(key);
+            Boolean belongsToPreferenceList = preferenceList.contains(this.getHashRingNodeInfo());
+            if (belongsToPreferenceList) {
+                ShoppingList clientList = ShoppingList.fromJson(json);
+                String existingJson = db.get(key);
+                if (existingJson != null) {
+                    ShoppingList existingList = ShoppingList.fromJson(existingJson);
+                    existingList.merge(clientList);
+                    json = existingList.toJson();
+                }
+                db.put(key, json);
+
+                System.out.println("[INFO] Replica PUT stored key=" + key);
+
+                sendResponse(exchange, "Replica stored key=" + key);
+            } else {
+                exchange.sendResponseHeaders(403, -1); // Forbidden, node not responsible
+            }
+        } catch (Exception e) {
+            e.printStackTrace();
+            exchange.sendResponseHeaders(500, -1);
         }
-
-        String query = exchange.getRequestURI().getQuery();
-        String key = getQueryParam(query, "key");
-
-        if (key == null) {
-            exchange.sendResponseHeaders(400, -1);
-            return;
-        }
-
-        String json = new String(exchange.getRequestBody().readAllBytes());
-        if (json.isEmpty()) {
-            exchange.sendResponseHeaders(400, -1);
-            return;
-        }
-
-        // Replica nodes just store data directly
-        db.put(key, json);
-        System.out.println("[INFO] Replica PUT stored key=" + key);
-
-        sendResponse(exchange, "Replica stored key=" + key);
     }
+
 
     /** Handles GET requests */
     private void handleGet(HttpExchange exchange) throws IOException {
@@ -125,7 +154,6 @@ public class HashRingNode {
             exchange.sendResponseHeaders(405, -1);
             return;
         }
-        System.out.println("OLA");
 
         String query = exchange.getRequestURI().getQuery();
         String key = getQueryParam(query, "key");
