@@ -43,7 +43,7 @@ export class AWMap {
     // Merges the current map with another AWMap, ensuring causal consistency.
     merge(other) {
         other.map.forEach((otherSet, key, _) => {
-            if (this.map.has(key)) this.set(key, this.map.get(key).merge(otherSet));
+            if (this.map.has(key)) this.map.set(key, this.map.get(key).merge(otherSet));
             else this.map.set(key, otherSet);
         });
     }

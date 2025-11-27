@@ -10,10 +10,10 @@ function testLWWRegisterOperations() {
     if (register2.getValue() != "InitialValue2") return 2;
 
     // Update values
-    for (let i = 0; i < 1000000; i++) {}
+    for (let i = 0; i < 10000000; i++) {}
     register1.set("UpdatedValue1");
     //Thread.sleep(10); // Ensure a different timestamp
-    for (let i = 0; i < 1000000; i++) {}
+    for (let i = 0; i < 10000000; i++) {}
     register2.set("UpdatedValue2");
 
     // Assert updated values
