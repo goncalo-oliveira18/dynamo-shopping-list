@@ -7,7 +7,7 @@ import java.util.stream.Collectors;
 public class AWSet<V> {
     private Set<DotValue<Integer, Integer, V>> elements;
     private Dot dot;
-    private final int replicaId;
+    private int replicaId;
 
     public AWSet(int replicaId) {
         this.replicaId = replicaId;
@@ -65,6 +65,10 @@ public class AWSet<V> {
     // Returns the replica ID of this set.
     public synchronized int getReplicaId() {
         return replicaId;
+    }
+
+    public synchronized void setReplicaId(int replicaId) {
+        this.replicaId = replicaId;
     }
 
     @Override

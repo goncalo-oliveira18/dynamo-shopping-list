@@ -12,7 +12,7 @@ import java.util.Objects;
  *
  * Each field is itself a CRDT and can be merged independently.
  */
-public class ShoppingListItem {
+public class ShoppingListItem implements CRDTSingleMergeable<ShoppingListItem> {
     private final PNCounter<Integer> target;
     private final PNCounter<Integer> acquired;
     private final LWWRegister<Boolean> checked;
@@ -61,6 +61,7 @@ public class ShoppingListItem {
     }
 
     /** Merge another ShoppingListItem into this one */
+    @Override
     public synchronized void merge(ShoppingListItem other) {
         this.target.merge(other.target);
         this.acquired.merge(other.acquired);

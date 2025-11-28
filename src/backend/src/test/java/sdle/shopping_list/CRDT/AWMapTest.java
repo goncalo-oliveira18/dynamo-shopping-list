@@ -2,42 +2,39 @@ package sdle.shopping_list.CRDT;
 
 import org.junit.jupiter.api.Test;
 
-import java.util.Map;
-import java.util.Set;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class AWMapTest {
 
     @Test
     public void testAWMapMerge() {
-        // Create two replicas (each with its own replica ID)
-        AWMap<String, String> awMap1 = new AWMap<>(1); // replica 1
-        AWMap<String, String> awMap2 = new AWMap<>(2); // replica 2
+        AWMap<String, ShoppingListItem> replicaOne = new AWMap<>(1);
+        AWMap<String, ShoppingListItem> replicaTwo = new AWMap<>(2);
 
-        // Add key-value pairs
-        awMap1.add("Key1", "Value1");
-        awMap1.add("Key2", "Value2");
-        awMap2.add("Key2", "Value3");
-        awMap2.add("Key3", "Value4");
+        ShoppingListItem milkReplicaOne = new ShoppingListItem(1);
+        milkReplicaOne.incrementTarget(2);
+        ShoppingListItem milkReplicaTwo = new ShoppingListItem(2);
+        milkReplicaTwo.incrementTarget(1);
 
-        // Remove values
-        awMap1.remove("Key1", "Value1");
-        awMap2.remove("Key2", "Value3");
+        replicaOne.add("milk", milkReplicaOne);
+        replicaTwo.add("milk", milkReplicaTwo);
 
-        // Before merge assertions
-        assertEquals(Map.of("Key2", Set.of("Value2")), awMap1.getAll(), "AWMap1 should contain Key2 -> Value2 before merge");
-        assertEquals(Map.of("Key3", Set.of("Value4")), awMap2.getAll(), "AWMap2 should contain Key3 -> Value4 before merge");
+        ShoppingListItem applesReplicaTwo = new ShoppingListItem(2);
+        applesReplicaTwo.incrementTarget(5);
+        replicaTwo.add("apples", applesReplicaTwo);
 
-        // Merge maps
-        awMap1.merge(awMap2);
+        replicaOne.merge(replicaTwo);
 
-        // After merge assertions
-        assertEquals(Map.of(
-                "Key2", Set.of("Value2"),
-                "Key3", Set.of("Value4")
-        ), awMap1.getAll(), "AWMap1 should contain Key2 -> Value2 and Key3 -> Value4 after merge");
+        assertEquals(2, replicaOne.getAll().size(), "Replica one should include all keys after merge");
+        assertTrue(replicaOne.getAll().containsKey("milk"));
+        assertTrue(replicaOne.getAll().containsKey("apples"));
 
-        assertEquals(Map.of("Key3", Set.of("Value4")), awMap2.getAll(), "AWMap2 should remain unchanged after merge");
+        ShoppingListItem mergedMilk = replicaOne.getAll().get("milk");
+        assertEquals(3, mergedMilk.getTarget(), "Targets should merge causally");
+
+        replicaOne.remove("milk");
+        assertFalse(replicaOne.getAll().containsKey("milk"), "Remove should drop key entirely");
     }
 }
