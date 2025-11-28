@@ -37,9 +37,11 @@ export class LWWRegister {
     }
 
     toSerializable() {
+        const iso = new Date(this.timestamp).toISOString()
+        const normalized = iso.endsWith(".000Z") ? iso.replace(".000Z", "Z") : iso
         return {
             value: this.value,
-            timestamp: new Date(this.timestamp).toISOString(),
+            timestamp: normalized,
         }
     }
 
