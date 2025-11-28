@@ -45,7 +45,7 @@ public class ORSet<V> {
 
     /** Removes all currently known instances of this element. */
     public synchronized void remove(V value) {
-        int counter = dot.increment(replicaId);
+        dot.increment(replicaId);
 
         // Observed-remove semantics: remove only what’s been seen
         elements = elements.stream()

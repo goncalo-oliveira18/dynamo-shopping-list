@@ -5,15 +5,16 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
-import java.util.stream.Collectors;
 
-public class AWMap<K, V> {
-    @JsonProperty("map")
-    private Map<K, AWSet<V>> map;
-    @JsonProperty("replicaId")
+public class AWMap<K, V extends CRDTSingleMergeable<V>> {
     private int replicaId;
+    private Dot dotContext;
+    private AWSet<K> keys;
+    private Map<K, DotValue<Integer, Integer, V>> values;
 
     /** Jackson constructor */
     @JsonCreator
@@ -25,68 +26,101 @@ public class AWMap<K, V> {
 
     public AWMap(int replicaId) {
         this.replicaId = replicaId;
-        this.map = new HashMap<>();
+        this.dotContext = new Dot();
+        this.keys = new AWSet<>(replicaId);
+        this.values = new HashMap<>();
     }
 
-    public Map<K, AWSet<V>> getMap()
-    {
-        return map;
-    }
-
-    public int getReplicaId()
-    {
+    public synchronized int getReplicaId() {
         return replicaId;
     }
-    // Adds a key-value pair to the map.
+
+    public synchronized void setReplicaId(int replicaId) {
+        this.replicaId = replicaId;
+        this.keys.setReplicaId(replicaId);
+    }
+
+    public synchronized Dot getDotContext() {
+        return new Dot(dotContext.getAll());
+    }
+
+    public synchronized void setDotContext(Dot dotContext) {
+        this.dotContext = new Dot(dotContext.getAll());
+    }
+
+    public synchronized AWSet<K> getKeys() {
+        return keys;
+    }
+
+    public synchronized void setKeys(AWSet<K> keys) {
+        this.keys = keys;
+    }
+
+    public synchronized Map<K, DotValue<Integer, Integer, V>> getValues() {
+        return new HashMap<>(values);
+    }
+
+    public synchronized void setValues(Map<K, DotValue<Integer, Integer, V>> values) {
+        this.values = new HashMap<>(values);
+    }
+
+    public synchronized DotValue<Integer, Integer, V> getValue(K key) {
+        return values.get(key);
+    }
+
+    public synchronized Optional<Integer> latestDot(int replica) {
+        return dotContext.get(replica);
+    }
+
     public synchronized void add(K key, V value) {
-        map.computeIfAbsent(key, k -> new AWSet<>(replicaId)).add(value);
-    }
+        DotValue<Integer, Integer, V> current = values.get(key);
 
-    // Removes a specific value for a given key.
-    public synchronized void remove(K key, V value) {
-        AWSet<V> awSet = map.get(key);
-        if (awSet != null) {
-            awSet.remove(value);
-            if (awSet.getValues().isEmpty()) {
-                map.remove(key); // Remove the key if its set becomes empty.
-            }
+        if (current == null) {
+            int event = dotContext.increment(replicaId);
+            values.put(key, new DotValue<>(replicaId, event, value));
+            keys.add(key);
+        } else {
+            current.value().merge(value);
         }
     }
 
-    // Retrieves the current set of values for a given key.
-    public synchronized Set<V> get(K key) {
-        AWSet<V> awSet = map.get(key);
-        return awSet != null ? awSet.getValues() : Set.of();
+    public synchronized void remove(K key) {
+        if (values.remove(key) != null) {
+            keys.remove(key);
+        }
     }
 
-    // Retrieves all key-value pairs in the map.
-    @JsonIgnore
-    public synchronized Map<K, Set<V>> getAll() {
-        return map.entrySet().stream()
-                .collect(Collectors.toMap(
-                        Map.Entry::getKey,
-                        entry -> entry.getValue().getValues()
-                ));
-    }
-
-    // Merges the current map with another AWMap, ensuring causal consistency.
     public synchronized void merge(AWMap<K, V> other) {
-        for (Map.Entry<K, AWSet<V>> entry : other.map.entrySet()) {
-            K key = entry.getKey();
-            AWSet<V> otherSet = entry.getValue();
+        Set<K> localKeys = new HashSet<>(this.values.keySet());
+        Set<K> otherKeys = new HashSet<>(other.values.keySet());
 
-            map.merge(key, otherSet, (thisSet, thatSet) -> {
-                thisSet.merge(thatSet);
-                return thisSet;
-            });
+        Set<K> common = new HashSet<>(localKeys);
+        common.retainAll(otherKeys);
+
+        for (K key : common) {
+            this.values.get(key).value().merge(other.values.get(key).value());
         }
+
+        otherKeys.removeAll(localKeys);
+        for (K key : otherKeys) {
+            this.values.put(key, other.values.get(key));
+        }
+
+        this.keys.merge(other.keys);
+        this.dotContext.merge(other.dotContext);
+    }
+
+    public synchronized Map<K, V> getAll() {
+        Map<K, V> plain = new HashMap<>();
+        values.forEach((key, dottedValue) -> plain.put(key, dottedValue.value()));
+        return plain;
     }
 
     @Override
     public synchronized String toString() {
         return "AWMap{" +
                 "replicaId=" + replicaId +
-                ", map=" + getAll() +
+                ", values=" + getAll() +
                 '}';
     }
 }

@@ -75,6 +75,7 @@ public class ShoppingListItem {
     }
 
     /** Merge another ShoppingListItem into this one */
+    @Override
     public synchronized void merge(ShoppingListItem other) {
         this.target.merge(other.target);
         this.acquired.merge(other.acquired);

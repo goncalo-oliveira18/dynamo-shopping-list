@@ -13,7 +13,6 @@ public class AWSet<V> {
     private Set<DotValue<Integer, Integer, V>> elements;
     @JsonProperty("dot")
     private Dot dot;
-    @JsonProperty("replicaId")
     private int replicaId;
 
     /** Jackson constructor */
@@ -84,6 +83,10 @@ public class AWSet<V> {
     // Returns the replica ID of this set.
     public synchronized int getReplicaId() {
         return replicaId;
+    }
+
+    public synchronized void setReplicaId(int replicaId) {
+        this.replicaId = replicaId;
     }
 
     @Override
