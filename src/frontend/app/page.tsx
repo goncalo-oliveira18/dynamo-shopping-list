@@ -1,80 +1,121 @@
 "use client"
 
-import React from "react"
-
-import { useState } from "react"
+import React, { useMemo, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Trash2, Plus, Minus } from "lucide-react"
 import { Checkbox } from "@/components/ui/checkbox"
+import { ShoppingList } from "@/lib/crdts/ShoppingList.js"
+import { ShoppingListItem } from "@/lib/crdts/ShoppingListItem.js"
 
-interface ShoppingItem {
+interface ShoppingItemView {
   id: string
   name: string
   targetQuantity: number
   acquiredQuantity: number
   checked: boolean
-  isSimpleCheckbox: boolean // Track if item was created with target of 1
+  isSimpleCheckbox: boolean // Derived from CRDT item type
 }
 
+const LOCAL_REPLICA_ID = 0
+
 export default function ShoppingListPage() {
-  const [items, setItems] = useState<ShoppingItem[]>([])
+  const [shoppingList] = useState(() => new ShoppingList("frontend-list", LOCAL_REPLICA_ID))
+  const [version, setVersion] = useState(0)
   const [inputValue, setInputValue] = useState("")
   const [targetQuantity, setTargetQuantity] = useState("1")
+  const [formError, setFormError] = useState("")
+
+  const forceRefresh = () => setVersion((prev) => prev + 1)
+
+  const itemsMap = useMemo(() => shoppingList.getShoppingListItems().getAll(), [shoppingList, version])
+
+  const items: ShoppingItemView[] = useMemo(() => {
+    return Array.from(itemsMap.entries()).map(([id, item]) => ({
+      id,
+      name: id,
+      targetQuantity: item.getTargetValue(),
+      acquiredQuantity: item.getAcquiredValue(),
+      checked: item.isCheckedValue(),
+      isSimpleCheckbox: item.itemType === ShoppingListItem.ItemType.CHECKBOX,
+    }))
+  }, [itemsMap])
+
+  const getItem = (id: string) => itemsMap.get(id)
 
   const handleAddItem = (e: React.FormEvent) => {
     e.preventDefault()
-    if (inputValue.trim()) {
-      const target = Number.parseInt(targetQuantity) || 1
-      const newItem: ShoppingItem = {
-        id: Date.now().toString(),
-        name: inputValue.trim(),
-        targetQuantity: target,
-        acquiredQuantity: 0,
-        checked: false,
-        isSimpleCheckbox: target === 1,
-      }
-      setItems([...items, newItem])
-      setInputValue("")
-      setTargetQuantity("1")
+    const trimmed = inputValue.trim()
+    if (!trimmed) return
+
+    if (itemsMap.has(trimmed)) {
+      setFormError("This item already exists.")
+      return
     }
+
+    const parsedTarget = Number.parseInt(targetQuantity, 10)
+    const normalizedTarget = Number.isNaN(parsedTarget) ? 1 : Math.max(1, parsedTarget)
+    const itemType =
+      normalizedTarget === 1 ? ShoppingListItem.ItemType.CHECKBOX : ShoppingListItem.ItemType.QUANTITY
+    const newItem = new ShoppingListItem(LOCAL_REPLICA_ID, itemType)
+    newItem.incrementTarget(normalizedTarget)
+
+    shoppingList.addItem(trimmed, newItem)
+
+    setInputValue("")
+    setTargetQuantity("1")
+    setFormError("")
+    forceRefresh()
   }
 
   const handleRemoveItem = (id: string) => {
-    setItems(items.filter((item) => item.id !== id))
+    shoppingList.removeItem(id)
+    forceRefresh()
   }
 
   const handleIncrement = (id: string) => {
-    setItems(
-      items.map((item) =>
-        item.id === id ? { ...item, acquiredQuantity: Math.min(item.acquiredQuantity + 1, item.targetQuantity) } : item,
-      ),
-    )
+    const item = getItem(id)
+    if (!item) return
+    if (item.getAcquiredValue() >= item.getTargetValue()) return
+    item.incrementAcquired(1)
+    forceRefresh()
   }
 
   const handleDecrement = (id: string) => {
-    setItems(
-      items.map((item) =>
-        item.id === id ? { ...item, acquiredQuantity: Math.max(item.acquiredQuantity - 1, 0) } : item,
-      ),
-    )
+    const item = getItem(id)
+    if (!item) return
+    if (item.getAcquiredValue() === 0) return
+    item.decrementAcquired(1)
+    forceRefresh()
   }
 
-  const handleToggleChecked = (id: string) => {
-    setItems(items.map((item) => (item.id === id ? { ...item, checked: !item.checked } : item)))
+  const handleToggleChecked = (id: string, checked: boolean) => {
+    const item = getItem(id)
+    if (!item) return
+    if (checked) {
+      item.check()
+    } else {
+      item.uncheck()
+    }
+    forceRefresh()
   }
 
   const handleTargetChange = (id: string, newTarget: number) => {
-    if (newTarget >= 1) {
-      setItems(
-        items.map((item) =>
-          item.id === id
-            ? { ...item, targetQuantity: newTarget, acquiredQuantity: Math.min(item.acquiredQuantity, newTarget) }
-            : item,
-        ),
-      )
+    if (Number.isNaN(newTarget) || newTarget < 1) return
+    const item = getItem(id)
+    if (!item) return
+    const currentTarget = item.getTargetValue()
+    if (newTarget > currentTarget) {
+      item.incrementTarget(newTarget - currentTarget)
+    } else if (newTarget < currentTarget) {
+      item.decrementTarget(currentTarget - newTarget)
     }
+    const currentAcquired = item.getAcquiredValue()
+    if (currentAcquired > newTarget) {
+      item.decrementAcquired(currentAcquired - newTarget)
+    }
+    forceRefresh()
   }
 
   return (
@@ -98,12 +139,14 @@ export default function ShoppingListPage() {
                 type="number"
                 placeholder="Target"
                 min="1"
+                max="999"
                 value={targetQuantity}
                 onChange={(e) => setTargetQuantity(e.target.value)}
                 className="w-24"
               />
               <Button type="submit">Add</Button>
             </form>
+            {formError && <p className="text-sm text-destructive">{formError}</p>}
 
             {items.length === 0 ? (
               <p className="text-center text-muted-foreground py-8">No items yet. Add your first item above!</p>
@@ -115,7 +158,7 @@ export default function ShoppingListPage() {
                       <>
                         <Checkbox
                           checked={item.checked}
-                          onCheckedChange={() => handleToggleChecked(item.id)}
+                          onCheckedChange={(checked) => handleToggleChecked(item.id, checked === true)}
                           aria-label={`Mark ${item.name} as complete`}
                         />
                         <span
@@ -154,7 +197,7 @@ export default function ShoppingListPage() {
                           type="number"
                           min="1"
                           value={item.targetQuantity}
-                          onChange={(e) => handleTargetChange(item.id, Number.parseInt(e.target.value) || 1)}
+                          onChange={(e) => handleTargetChange(item.id, Number.parseInt(e.target.value, 10) || 1)}
                           className="w-16 h-8 text-center text-sm"
                           aria-label={`Target quantity for ${item.name}`}
                         />
