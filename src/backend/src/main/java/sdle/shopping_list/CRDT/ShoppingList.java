@@ -1,17 +1,25 @@
 package sdle.shopping_list.CRDT;
+import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 
 public class ShoppingList {
+    @JsonProperty("id")
     private String id;
+    @JsonProperty("shoppingListItems")
     private AWMap<String, ShoppingListItem> shoppingListItems;
+    @JsonProperty("deleted")
     private LWWRegister<Boolean> deleted; // to mark the shopping list as deleted
 
-    public ShoppingList(String id,
-                        AWMap<String, ShoppingListItem> shoppingListItems,
-                        LWWRegister<Boolean> deleted) {
+    @JsonCreator
+    public ShoppingList(@JsonProperty("id") String id,
+                        @JsonProperty("shoppingListItems") AWMap<String, ShoppingListItem> shoppingListItems,
+                        @JsonProperty("deleted") LWWRegister<Boolean> deleted) {
         this.id = id;
-        this.shoppingListItems = shoppingListItems;
-        this.deleted = deleted;
+        this.shoppingListItems = shoppingListItems != null ? shoppingListItems : new AWMap<>(0);
+        this.deleted = deleted != null ? deleted : new LWWRegister<>(false);
     }
 
     // convenience ctor for a new list
@@ -33,13 +41,17 @@ public class ShoppingList {
     }
 
     public String toJson() throws Exception {
-        ObjectMapper mapper = new ObjectMapper();
+        ObjectMapper mapper = new ObjectMapper()
+                .registerModule(new JavaTimeModule())
+                .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
         return mapper.writeValueAsString(this);
     }
 
     // Deserialize JSON string to ShoppingList instance
     public static ShoppingList fromJson(String json) throws Exception {
-        ObjectMapper mapper = new ObjectMapper();
+        ObjectMapper mapper = new ObjectMapper()
+                .registerModule(new JavaTimeModule())
+                .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
         return mapper.readValue(json, ShoppingList.class);
     }
 }

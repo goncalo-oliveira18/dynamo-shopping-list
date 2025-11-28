@@ -1,19 +1,42 @@
 package sdle.shopping_list.CRDT;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonProperty;
+
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
 public class AWMap<K, V> {
-    private final Map<K, AWSet<V>> map;
-    private final int replicaId;
+    @JsonProperty("map")
+    private Map<K, AWSet<V>> map;
+    @JsonProperty("replicaId")
+    private int replicaId;
+
+    /** Jackson constructor */
+    @JsonCreator
+    public AWMap(@JsonProperty("replicaId") int replicaId,
+                 @JsonProperty("map") Map<K, AWSet<V>> map) {
+        this.replicaId = replicaId;
+        this.map = map != null ? new HashMap<>(map) : new HashMap<>();
+    }
 
     public AWMap(int replicaId) {
         this.replicaId = replicaId;
         this.map = new HashMap<>();
     }
 
+    public Map<K, AWSet<V>> getMap()
+    {
+        return map;
+    }
+
+    public int getReplicaId()
+    {
+        return replicaId;
+    }
     // Adds a key-value pair to the map.
     public synchronized void add(K key, V value) {
         map.computeIfAbsent(key, k -> new AWSet<>(replicaId)).add(value);
@@ -37,6 +60,7 @@ public class AWMap<K, V> {
     }
 
     // Retrieves all key-value pairs in the map.
+    @JsonIgnore
     public synchronized Map<K, Set<V>> getAll() {
         return map.entrySet().stream()
                 .collect(Collectors.toMap(

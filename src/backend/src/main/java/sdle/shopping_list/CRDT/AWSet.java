@@ -1,13 +1,30 @@
 package sdle.shopping_list.CRDT;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonProperty;
+
 import java.util.HashSet;
 import java.util.Set;
 import java.util.stream.Collectors;
 
 public class AWSet<V> {
+    @JsonProperty("elements")
     private Set<DotValue<Integer, Integer, V>> elements;
+    @JsonProperty("dot")
     private Dot dot;
-    private final int replicaId;
+    @JsonProperty("replicaId")
+    private int replicaId;
+
+    /** Jackson constructor */
+    @JsonCreator
+    public AWSet(@JsonProperty("replicaId") int replicaId,
+                 @JsonProperty("elements") Set<DotValue<Integer, Integer, V>> elements,
+                 @JsonProperty("dot") Dot dot) {
+        this.replicaId = replicaId;
+        this.elements = elements != null ? new HashSet<>(elements) : new HashSet<>();
+        this.dot = dot != null ? dot : new Dot();
+    }
 
     public AWSet(int replicaId) {
         this.replicaId = replicaId;
@@ -29,6 +46,7 @@ public class AWSet<V> {
     }
 
     // Retrieves the current set of values, excluding metadata.
+    @JsonIgnore
     public synchronized Set<V> getValues() {
         return elements.stream()
                 .map(DotValue::value)
@@ -58,7 +76,8 @@ public class AWSet<V> {
     }
 
     // Returns the version vector associated with this set.
-    public synchronized Dot getVersionVector() {
+
+    public synchronized Dot getDot() {
         return dot;
     }
 

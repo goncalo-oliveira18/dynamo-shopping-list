@@ -1,6 +1,12 @@
 package sdle.shopping_list.CRDT;
 
-public record DotValue<I, E, V>(I id, E event, V value) {
+import com.fasterxml.jackson.annotation.JsonProperty;
+
+public record DotValue<I, E, V>(
+        @JsonProperty("id") I id,
+        @JsonProperty("event") E event,
+        @JsonProperty("value") V value
+) {
 
     @Override
     public String toString() {

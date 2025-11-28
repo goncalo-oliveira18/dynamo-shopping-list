@@ -1,5 +1,9 @@
 package sdle.shopping_list.CRDT;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonProperty;
+
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
@@ -11,8 +15,18 @@ import java.util.Set;
  * causal consistency and supports tombstone-free garbage collection.
  */
 public class ORMap<K, V> {
+    @JsonProperty("map")
     private final Map<K, ORSet<V>> map;
+    @JsonProperty("replicaId")
     private final int replicaId;
+
+    /** Jackson constructor */
+    @JsonCreator
+    public ORMap(@JsonProperty("replicaId") int replicaId,
+                 @JsonProperty("map") Map<K, ORSet<V>> map) {
+        this.replicaId = replicaId;
+        this.map = map != null ? new HashMap<>(map) : new HashMap<>();
+    }
 
     public ORMap(int replicaId) {
         this.map = new HashMap<>();
@@ -36,7 +50,18 @@ public class ORMap<K, V> {
         map.remove(key);
     }
 
+    public synchronized Map<K, ORSet<V>> getMap()
+    {
+        return map;
+    }
+
+    public synchronized int getReplicaId()
+    {
+        return replicaId;
+    }
+
     /** Returns a snapshot of all keys and their visible values. */
+    @JsonIgnore
     public synchronized Map<K, Set<V>> getEntries() {
         Map<K, Set<V>> result = new HashMap<>();
         for (Map.Entry<K, ORSet<V>> entry : map.entrySet()) {

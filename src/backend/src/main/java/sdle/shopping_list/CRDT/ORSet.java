@@ -1,5 +1,9 @@
 package sdle.shopping_list.CRDT;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.JsonCreator;
+
 import java.util.HashSet;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -10,9 +14,22 @@ import java.util.stream.Collectors;
  * encodes causal history and allows garbage collection.
  */
 public class ORSet<V> {
+    @JsonProperty("elements")
     private Set<DotValue<Integer, Integer, V>> elements;
+    @JsonProperty("dot")
     private final Dot dot;
+    @JsonProperty("replicaId")
     private final int replicaId;
+
+    /** Jackson constructor */
+    @JsonCreator
+    public ORSet(@JsonProperty("replicaId") int replicaId,
+                 @JsonProperty("elements") Set<DotValue<Integer, Integer, V>> elements,
+                 @JsonProperty("dot") Dot dot) {
+        this.replicaId = replicaId;
+        this.elements = elements != null ? new HashSet<>(elements) : new HashSet<>();
+        this.dot = dot != null ? dot : new Dot();
+    }
 
     public ORSet(int replicaId) {
         this.replicaId = replicaId;
@@ -37,6 +54,7 @@ public class ORSet<V> {
     }
 
     /** Returns all currently visible values. */
+    @JsonIgnore
     public synchronized Set<V> getValues() {
         return elements.stream()
                 .map(DotValue::value)
@@ -58,8 +76,16 @@ public class ORSet<V> {
         this.dot.merge(other.dot);
     }
 
-    public synchronized Dot getVersionVector() {
+    public synchronized Dot getDot() {
         return dot;
+    }
+
+    public synchronized int getReplicaId() {
+        return replicaId;
+    }
+
+    public synchronized Set<DotValue<Integer, Integer, V>> getElements() {
+        return elements;
     }
 
     @Override

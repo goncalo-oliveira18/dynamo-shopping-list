@@ -1,5 +1,8 @@
 package sdle.shopping_list.CRDT;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.JsonCreator;
+
 import java.util.Objects;
 
 /**
@@ -13,10 +16,14 @@ import java.util.Objects;
  * Each field is itself a CRDT and can be merged independently.
  */
 public class ShoppingListItem {
-    private final PNCounter<Integer> target;
-    private final PNCounter<Integer> acquired;
+    @JsonProperty("target")
+    private  PNCounter<Integer> target;
+    @JsonProperty("acquired")
+    private  PNCounter<Integer> acquired;
+    @JsonProperty("checked")
     private final LWWRegister<Boolean> checked;
-    private final ItemType itemType;
+    @JsonProperty("itemType")
+    private  ItemType itemType;
 
     public ShoppingListItem(int replicaId, ItemType itemType) {
         this.target = new PNCounter<>(replicaId);
@@ -26,10 +33,14 @@ public class ShoppingListItem {
     }
 
     // Copy constructor (useful for merge results)
-    public ShoppingListItem(PNCounter<Integer> target, PNCounter<Integer> acquired, LWWRegister<Boolean> checked, ItemType itemType) {
-        this.target = target;
-        this.acquired = acquired;
-        this.checked = checked;
+    @JsonCreator
+    public ShoppingListItem(@JsonProperty("target") PNCounter<Integer> target,
+                            @JsonProperty("acquired") PNCounter<Integer> acquired,
+                            @JsonProperty("checked") LWWRegister<Boolean> checked,
+                            @JsonProperty("itemType") ItemType itemType) {
+        this.target = target != null ? target : new PNCounter<>(null);
+        this.acquired = acquired != null ? acquired : new PNCounter<>(null);
+        this.checked = checked != null ? checked : new LWWRegister<>(false);
         this.itemType = itemType;
     }
 
@@ -71,16 +82,16 @@ public class ShoppingListItem {
     }
 
     /** Getters for current values */
-    public int getTarget() {
-        return target.getValue();
+    public PNCounter<Integer> getTarget() {
+        return target;
     }
 
-    public int getAcquired() {
-        return acquired.getValue();
+    public PNCounter<Integer> getAcquired() {
+        return acquired;
     }
 
-    public boolean isChecked() {
-        return checked.getValue();
+    public LWWRegister<Boolean> isChecked() {
+        return checked;
     }
 
     public ItemType getItemType() {
