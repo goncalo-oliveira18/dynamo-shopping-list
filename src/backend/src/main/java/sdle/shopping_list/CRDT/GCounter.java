@@ -54,10 +54,11 @@ public class GCounter<T> {
         return counters;
     }
 
-    public void merge(GCounter<T> other) {
+    public GCounter<T> merge(GCounter<T> other) {
         other.counters.forEach((key, value) ->
                 this.counters.put(key, Math.max(this.counters.getOrDefault(key, 0), value))
         );
+        return this;
     }
 
     @Override

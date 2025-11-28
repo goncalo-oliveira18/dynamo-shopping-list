@@ -8,7 +8,7 @@ import java.util.HashSet;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-public class AWSet<V> {
+public class AWSet<V> implements CRDTSingleMergeable<AWSet<V>> {
     @JsonProperty("elements")
     private Set<DotValue<Integer, Integer, V>> elements;
     @JsonProperty("dot")
@@ -53,7 +53,7 @@ public class AWSet<V> {
     }
 
     // Merges the current set with another AWSet, ensuring causal consistency.
-    public synchronized void merge(AWSet<V> other) {
+    public synchronized AWSet<V> merge(AWSet<V> other) {
         Set<DotValue<Integer, Integer, V>> merged = new HashSet<>(this.elements);
 
         // Add elements from the other set that this replica has not seen.
@@ -72,6 +72,7 @@ public class AWSet<V> {
 
         this.elements = merged;
         this.dot.merge(other.dot);
+        return this;
     }
 
     // Returns the version vector associated with this set.

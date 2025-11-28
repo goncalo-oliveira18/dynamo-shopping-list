@@ -42,11 +42,12 @@ public class LWWRegister<T> {
         return this.timestamp;
     }
 
-    public synchronized void merge(LWWRegister<T> other) {
+    public synchronized LWWRegister<T> merge(LWWRegister<T> other) {
         if (other.timestamp.isAfter(this.timestamp)) {
             this.value = other.value;
             this.timestamp = other.timestamp;
         }
+        return this;
     }
 
     @Override

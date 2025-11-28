@@ -4,7 +4,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonCreator;
 
-public class PNCounter<T> {
+public class PNCounter<T> implements CRDTSingleMergeable<PNCounter<T>> {
 
     @JsonProperty("positiveCounter")
     private final GCounter<T> positiveCounter;
@@ -56,10 +56,11 @@ public class PNCounter<T> {
     }
 
 
-
-    public void merge(PNCounter<T> other) {
+    @Override
+    public PNCounter merge(PNCounter<T> other) {
         this.positiveCounter.merge(other.positiveCounter);
         this.negativeCounter.merge(other.negativeCounter);
+        return this;
     }
 
     @Override

@@ -5,7 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 
-public class ShoppingList {
+public class ShoppingList implements CRDTSingleMergeable<ShoppingList> {
     @JsonProperty("id")
     private String id;
     @JsonProperty("shoppingListItems")
@@ -35,9 +35,10 @@ public class ShoppingList {
 
 
     // merge must combine AWMap and LWW register using their merge rules
-    public void merge(ShoppingList other) {
+    public ShoppingList merge(ShoppingList other) {
         this.shoppingListItems.merge(other.shoppingListItems);
         this.deleted.merge(other.deleted);
+        return this;
     }
 
     public String toJson() throws Exception {

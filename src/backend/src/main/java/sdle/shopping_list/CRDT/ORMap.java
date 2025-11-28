@@ -74,11 +74,12 @@ public class ORMap<K, V> {
     }
 
     /** Merges this ORMap with another replica’s ORMap. */
-    public synchronized void merge(ORMap<K, V> other) {
+    public synchronized ORMap<K,V> merge(ORMap<K, V> other) {
         other.map.forEach((key, otherSet) ->
                 this.map.computeIfAbsent(key, k -> new ORSet<>(replicaId))
                         .merge(otherSet)
         );
+        return this;
     }
 
     @Override

@@ -11,17 +11,31 @@ import java.util.Optional;
 import java.util.Set;
 
 public class AWMap<K, V extends CRDTSingleMergeable<V>> {
+
+    @JsonProperty("replicaId")
     private int replicaId;
+
+    @JsonProperty("dotContext")
     private Dot dotContext;
+
+    @JsonProperty("keys")
     private AWSet<K> keys;
+
+    @JsonProperty("values")
     private Map<K, DotValue<Integer, Integer, V>> values;
 
     /** Jackson constructor */
     @JsonCreator
-    public AWMap(@JsonProperty("replicaId") int replicaId,
-                 @JsonProperty("map") Map<K, AWSet<V>> map) {
+    public AWMap(
+            @JsonProperty("replicaId") int replicaId,
+            @JsonProperty("dotContext") Dot dotContext,
+            @JsonProperty("keys") AWSet<K> keys,
+            @JsonProperty("values") Map<K, DotValue<Integer, Integer, V>> values
+    ) {
         this.replicaId = replicaId;
-        this.map = map != null ? new HashMap<>(map) : new HashMap<>();
+        this.dotContext = dotContext != null ? dotContext : new Dot();
+        this.keys = keys != null ? keys : new AWSet<>(replicaId);
+        this.values = values != null ? new HashMap<>(values) : new HashMap<>();
     }
 
     public AWMap(int replicaId) {
@@ -110,6 +124,7 @@ public class AWMap<K, V extends CRDTSingleMergeable<V>> {
         this.dotContext.merge(other.dotContext);
     }
 
+    @JsonIgnore
     public synchronized Map<K, V> getAll() {
         Map<K, V> plain = new HashMap<>();
         values.forEach((key, dottedValue) -> plain.put(key, dottedValue.value()));

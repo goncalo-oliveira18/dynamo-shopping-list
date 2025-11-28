@@ -15,7 +15,7 @@ import java.util.Objects;
  *
  * Each field is itself a CRDT and can be merged independently.
  */
-public class ShoppingListItem {
+public class ShoppingListItem implements CRDTSingleMergeable<ShoppingListItem> {
     @JsonProperty("target")
     private  PNCounter<Integer> target;
     @JsonProperty("acquired")
@@ -76,10 +76,11 @@ public class ShoppingListItem {
 
     /** Merge another ShoppingListItem into this one */
     @Override
-    public synchronized void merge(ShoppingListItem other) {
+    public synchronized ShoppingListItem merge(ShoppingListItem other) {
         this.target.merge(other.target);
         this.acquired.merge(other.acquired);
         this.checked.merge(other.checked);
+        return this;
     }
 
     /** Getters for current values */

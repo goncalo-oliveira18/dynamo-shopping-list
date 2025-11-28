@@ -8,6 +8,10 @@ public record DotValue<I, E, V>(
         @JsonProperty("value") V value
 ) {
 
+    public V getValue() {
+        return value;
+    }
+
     @Override
     public String toString() {
         return "DottedValue{" +

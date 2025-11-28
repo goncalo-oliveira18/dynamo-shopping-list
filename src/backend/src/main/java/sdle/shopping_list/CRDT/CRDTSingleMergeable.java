@@ -5,5 +5,5 @@ package sdle.shopping_list.CRDT;
  * @param <T> concrete CRDT type
  */
 public interface CRDTSingleMergeable<T> {
-    void merge(T other);
+    T merge(T other);
 }

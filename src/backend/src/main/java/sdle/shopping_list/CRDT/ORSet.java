@@ -62,7 +62,7 @@ public class ORSet<V> {
     }
 
     /** Merges this ORSet with another replica. */
-    public synchronized void merge(ORSet<V> other) {
+    public synchronized ORSet<V> merge(ORSet<V> other) {
         Set<DotValue<Integer, Integer, V>> merged = new HashSet<>(this.elements);
 
         // Include new elements we haven't seen yet
@@ -74,6 +74,7 @@ public class ORSet<V> {
 
         this.elements = merged;
         this.dot.merge(other.dot);
+        return this;
     }
 
     public synchronized Dot getDot() {
