@@ -2,7 +2,7 @@ import { useEffect, useState, useCallback } from "react"
 import useSWR from "swr"
 import { ShoppingList } from "../lib/crdts/ShoppingList"
 
-const BASE_URL = "http://localhost:3000"
+const BASE_URL = "http://localhost:5001"
 
 export function useShoppingList(listId: string, replicaId: number) {
   const [list, setList] = useState(() => new ShoppingList(listId, replicaId))
