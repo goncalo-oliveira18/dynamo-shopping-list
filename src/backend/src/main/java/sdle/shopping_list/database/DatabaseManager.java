@@ -11,7 +11,6 @@ import java.io.IOException;
  * Keys and values are UTF-8 encoded.
  */
 public class DatabaseManager {
-    private static final byte[] EMPTY = new byte[0];
     private final RocksDB db;
 
     static {

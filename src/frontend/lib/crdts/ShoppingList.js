@@ -30,14 +30,15 @@ export class ShoppingList {
         return item
     }
 
-    removeItem(itemId, itemValue) {
-        this.shoppingListItems.remove(itemId, itemValue)
+    removeItem(itemId) {
+        this.shoppingListItems.remove(itemId)
     }
 
     merge(other) {
         if (!(other instanceof ShoppingList)) return
         this.shoppingListItems.merge(other.shoppingListItems)
         this.deleted.merge(other.deleted)
+        return this
     }
 
     toSerializable() {

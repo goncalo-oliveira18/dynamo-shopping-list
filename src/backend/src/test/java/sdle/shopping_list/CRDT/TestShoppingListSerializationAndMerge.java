@@ -2,8 +2,6 @@ package sdle.shopping_list.CRDT;
 
 import org.junit.jupiter.api.Test;
 
-import java.util.Set;
-
 import static org.junit.jupiter.api.Assertions.*;
 
 public class TestShoppingListSerializationAndMerge {

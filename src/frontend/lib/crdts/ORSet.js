@@ -2,55 +2,85 @@ import { Dot } from "./Dot.js"
 import { DotValue } from "./DotValue.js"
 
 export class ORSet {
-    constructor(replicaId) {
-        this.replicaId = replicaId;
-        this.elements = new Set();
-        this.dot = new Dot();
+    constructor(replicaId, elements = null, dot = null) {
+        this.replicaId = replicaId
+        this.elements = elements instanceof Set ? new Set(elements) : new Set()
+        this.dot = dot instanceof Dot ? dot : new Dot()
     }
 
-    /** Adds a new element with a unique version tag. */
     add(value) {
-        const counter = this.dot.increment(this.replicaId);
-        this.elements.add(new DotValue(this.replicaId, counter, value));
+        const counter = this.dot.increment(this.replicaId)
+        this.elements.add(new DotValue(this.replicaId, counter, value))
     }
 
-    /** Removes all currently known instances of this element. */
     remove(value) {
-        const counter = this.dot.increment(this.replicaId);
-
-        // Observed-remove semantics: remove only what’s been seen
-        this.elements = new Set([...this.elements].filter(e => e.value != value))
+        this.dot.increment(this.replicaId)
+        this.elements = new Set([...this.elements].filter(e => e.value !== value))
     }
 
-    /** Returns all currently visible values. */
     getValues() {
-        return new Set([...this.elements].map(e => e.value));
+        return new Set([...this.elements].map(e => e.value))
     }
 
-    /** Merges this ORSet with another replica. */
+    getElements() {
+        return new Set(this.elements)
+    }
+
     merge(other) {
-        const merged = new Set(this.elements);
-
-        // Include new elements we haven't seen yet
-        for (const e of other.elements) {
+        if (!(other instanceof ORSet)) return this
+        const merged = new Set(this.elements)
+        other.elements.forEach(e => {
             if (!this.dot.hasSeen(e.id, e.event)) {
-                merged.add(e);
+                merged.add(e)
             }
-        }
+        })
+        this.elements = merged
+        this.dot.merge(other.dot)
+        return this
+    }
 
-        this.elements = merged;
-        this.dot.merge(other.dot);
+    getDot() {
+        return this.dot
     }
 
     getVersionVector() {
-        return this.dot;
+        return this.getDot()
+    }
+
+    getReplicaId() {
+        return this.replicaId
     }
 
     toString() {
         return "ORSet{" +
                 "replicaId=" + this.replicaId +
-                ", values=" + this.getValues() +
+                ", values=" + JSON.stringify([...this.getValues()]) +
                 ", versionVector=" + this.dot +
-                '}';
+                '}'
+    }
+
+    toSerializable(valueSerializer = value => value) {
+        return {
+            replicaId: this.replicaId,
+            elements: [...this.elements].map(element => element.toSerializable(valueSerializer)),
+            dot: this.dot.toSerializable(),
+        }
+    }
+
+    static fromSerializable(serialized, { replicaId = 0, valueDeserializer = value => value } = {}) {
+        if (!serialized || typeof serialized !== "object") {
+            return new ORSet(replicaId)
+        }
+        const set = new ORSet(serialized.replicaId ?? replicaId)
+        set.elements = new Set()
+        const entries = Array.isArray(serialized.elements) ? serialized.elements : []
+        entries.forEach(entry => {
+            const dotValue = DotValue.fromSerializable(entry, valueDeserializer)
+            if (dotValue) {
+                set.elements.add(dotValue)
+            }
+        })
+        set.dot = Dot.fromSerializable(serialized.dot)
+        return set
     }
 }

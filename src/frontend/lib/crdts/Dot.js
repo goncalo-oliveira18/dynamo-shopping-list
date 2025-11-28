@@ -1,79 +1,72 @@
 export class Dot {
-    constructor(versions=null) {
-        if (versions !== null) {
-            this.versions = versions;
+    constructor(versions = null) {
+        if (versions instanceof Map) {
+            this.versions = new Map(versions)
+        } else if (versions && typeof versions === "object") {
+            this.versions = new Map(
+                Object.entries(versions).map(([key, value]) => [Number(key), Number(value)])
+            )
+        } else {
+            this.versions = new Map()
         }
-        else this.versions = new Map();
     }
 
     getAll() {
-        return this.versions;
+        return new Map(this.versions)
     }
 
     get(replicaId) {
-        return this.versions.get(replicaId);
+        return this.versions.get(replicaId) ?? null
     }
 
     increment(replicaId) {
-        let next;
-        if (this.versions.has(replicaId)) next = this.versions.get(replicaId) + 1;
-        else next = 0;
-        this.versions.set(replicaId, next);
-        return next;
+        const next = (this.versions.get(replicaId) ?? 0) + 1
+        this.versions.set(replicaId, next)
+        return next
     }
 
     hasSeen(replicaId, counter) {
-        return this.versions.has(replicaId) && this.versions.get(replicaId) >= counter;
+        return (this.versions.get(replicaId) ?? 0) >= counter
     }
 
     merge(other) {
-        for (const [key, value] of other.versions.entries()) {
-            if (this.versions.has(key)) {
-                this.versions.set(key, Math.max(this.versions.get(key), value));
-            } else {
-                this.versions.set(key, value);
-            }
-        }
+        if (!(other instanceof Dot)) return
+        other.versions.forEach((value, key) => {
+            const current = this.versions.get(key) ?? 0
+            this.versions.set(key, Math.max(current, value))
+        })
     }
 
     isConcurrentWith(other) {
-        let thisGreater = false;
-        let otherGreater = false;
-
-        for (const id of allReplicaIds(other)) {
-            const thisValue = versions.get(id);
-            const otherValue = other.versions.get(id);
-
-            if (thisValue !== undefined) {
-                if (otherValue !== undefined) {
-                    if (thisValue > otherValue) thisGreater = true;
-                    if (thisValue < otherValue) otherGreater = true;
-                }
-                else thisGreater = true;
-            }
-            else otherGreater = true;
-
-            if (thisGreater && otherGreater) return true;
+        if (!(other instanceof Dot)) return false
+        let thisGreater = false
+        let otherGreater = false
+        for (const id of this.allReplicaIds(other)) {
+            const thisValue = this.versions.get(id) ?? 0
+            const otherValue = other.versions.get(id) ?? 0
+            if (thisValue > otherValue) thisGreater = true
+            if (thisValue < otherValue) otherGreater = true
+            if (thisGreater && otherGreater) return true
         }
-        return false;
+        return false
     }
 
     isAtLeastAsRecentAs(other) {
+        if (!(other instanceof Dot)) return true
         for (const [key, value] of other.versions.entries()) {
-            if (this.versions.has(key) && this.versions.get(key) < value) {
-                return false;
+            if ((this.versions.get(key) ?? 0) < value) {
+                return false
             }
         }
-        return true;
+        return true
     }
 
     allReplicaIds(other) {
-        let all = new Map([...this.versions, ...other])
-        return all.keys();
+        return new Set([...this.versions.keys(), ...other.versions.keys()])
     }
 
     toString() {
-        return "VersionVector" + this.versions;
+        return "VersionVector" + JSON.stringify(Object.fromEntries(this.versions))
     }
 
     toSerializable() {
@@ -89,9 +82,11 @@ export class Dot {
             return new Dot()
         }
         const source = serialized.versions ?? serialized.getAll?.() ?? {}
-        const entries = Array.isArray(source)
-            ? source
-            : Object.entries(source).map(([key, value]) => [Number(key), value])
+        const entries = source instanceof Map
+            ? [...source.entries()]
+            : Array.isArray(source)
+                ? source
+                : Object.entries(source).map(([key, value]) => [Number(key), Number(value)])
         return new Dot(new Map(entries))
     }
 }

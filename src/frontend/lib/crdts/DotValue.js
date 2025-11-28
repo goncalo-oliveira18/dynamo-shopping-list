@@ -5,6 +5,10 @@ export class DotValue {
         this.value = value;
     }
 
+    getValue() {
+        return this.value
+    }
+
     toSerializable(valueSerializer = value => value) {
         return {
             id: this.id,

@@ -1,29 +1,28 @@
 export class GCounter {
-    constructor(nodeId) {
-        this.nodeId = nodeId;
-        this.counters = new Map();
-        this.counters.set(nodeId, 0);
+    constructor(nodeId, counters = null) {
+        this.nodeId = nodeId
+        this.counters = counters instanceof Map ? new Map(counters) : new Map()
+        if (!this.counters.has(nodeId)) {
+            this.counters.set(nodeId, 0)
+        }
     }
 
-    /*
-    increment() {
-        this.counters.set(this.nodeId, this.counters.get(this.nodeId) + 1);
-    }
-    */
-
-    increment(amount) {
-        this.counters.set(this.nodeId, this.counters.get(this.nodeId) + amount);
+    increment(amount = 1) {
+        const current = this.counters.get(this.nodeId) ?? 0
+        this.counters.set(this.nodeId, current + amount)
     }
 
     getValue() {
-        return [...this.counters.values()].reduce((sum, number) => sum + number);
+        return [...this.counters.values()].reduce((sum, number) => sum + number, 0)
     }
 
     merge(other) {
-        other.counters.forEach((value, key, _) => {
-            if (this.counters.has(key)) this.counters.set(key, Math.max(this.counters.getOrDefault(key, 0), value));
-            else this.counters.set(key, value);
-        });
+        if (!(other instanceof GCounter)) return this
+        other.counters.forEach((value, key) => {
+            const current = this.counters.get(key) ?? 0
+            this.counters.set(key, Math.max(current, value))
+        })
+        return this
     }
 
     toString() {

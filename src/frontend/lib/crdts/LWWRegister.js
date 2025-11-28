@@ -1,33 +1,39 @@
 export class LWWRegister {
-    constructor(initialValue) {
-        this.value = initialValue;
-        this.timestamp = Date.now();
+    constructor(initialValue, timestamp = Date.now()) {
+        this.value = initialValue
+        this.timestamp = timestamp
     }
 
     set(newValue) {
-        const now = Date.now();
+        const now = Date.now()
         if (now > this.timestamp) {
-            this.value = newValue;
-            this.timestamp = now;
+            this.value = newValue
+            this.timestamp = now
         }
     }
 
     getValue() {
-        return this.value;
+        return this.value
+    }
+
+    getTimestamp() {
+        return this.timestamp
     }
 
     merge(other) {
+        if (!(other instanceof LWWRegister)) return this
         if (other.timestamp > this.timestamp) {
-            this.value = other.value;
-            this.timestamp = other.timestamp;
+            this.value = other.value
+            this.timestamp = other.timestamp
         }
+        return this
     }
 
     toString() {
         return "LWWRegister{" +
                 "value=" + this.value +
-                ", timestamp=" + this.timestamp +
-                '}';
+                ", timestamp=" + new Date(this.timestamp).toISOString() +
+                '}'
     }
 
     toSerializable() {
@@ -41,10 +47,7 @@ export class LWWRegister {
         if (!serialized || typeof serialized !== "object") {
             return new LWWRegister(defaultValue)
         }
-        const register = new LWWRegister(serialized.value ?? defaultValue)
-        if (serialized.timestamp) {
-            register.timestamp = new Date(serialized.timestamp).getTime()
-        }
-        return register
+        const timestamp = serialized.timestamp ? new Date(serialized.timestamp).getTime() : Date.now()
+        return new LWWRegister(serialized.value ?? defaultValue, timestamp)
     }
 }

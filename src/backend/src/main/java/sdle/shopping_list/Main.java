@@ -3,7 +3,6 @@ package sdle.shopping_list;
 import sdle.shopping_list.hashring.HashRing;
 import sdle.shopping_list.nodes.HashRingNode;
 import sdle.shopping_list.nodes.info.HashRingNodeInfo;
-import sdle.shopping_list.nodes.info.ServerNodeInfo;
 
 public class Main {
     public static void main(String[] args) throws Exception {

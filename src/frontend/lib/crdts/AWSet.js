@@ -2,66 +2,72 @@ import { Dot } from "./Dot.js"
 import { DotValue } from "./DotValue.js"
 
 export class AWSet {
-    constructor(replicaId) {
-        this.replicaId = replicaId;
-        this.elements = new Set();
-        this.dot = new Dot();
+    constructor(replicaId, elements = null, dot = null) {
+        this.replicaId = replicaId
+        this.elements = elements instanceof Set ? new Set(elements) : new Set()
+        this.dot = dot instanceof Dot ? dot : new Dot()
     }
 
-    // Adds a value to the set, associating it with the current replica's next event counter.
     add(value) {
-        const counter = this.dot.increment(this.replicaId);
-        this.elements.add(new DotValue(this.replicaId, counter, value));
+        const counter = this.dot.increment(this.replicaId)
+        this.elements.add(new DotValue(this.replicaId, counter, value))
     }
 
-    // Removes all occurrences of the specified value from the set.
     remove(value) {
-        this.elements = new Set([...this.elements].filter(e => e.value != value));
+        this.elements = new Set([...this.elements].filter(e => e.value !== value))
     }
 
-    // Retrieves the current set of values, excluding metadata.
     getValues() {
-        return new Set([...this.elements].map(e => e.value));
+        return new Set([...this.elements].map(e => e.value))
     }
 
-    // Merges the current set with another AWSet, ensuring causal consistency.
+    getElements() {
+        return new Set(this.elements)
+    }
+
     merge(other) {
-        const merged = new Set(this.elements);
+        if (!(other instanceof AWSet)) return this
+        const merged = new Set(this.elements)
 
-        // Add elements from the other set that this replica has not seen.
-        for (const e of other.elements) {
+        other.elements.forEach(e => {
             if (!this.dot.hasSeen(e.id, e.event)) {
-                merged.add(e);
+                merged.add(e)
             }
-        }
+        })
 
-        // Retain elements that the other replica has not seen.
-        for (const e of this.elements) {
+        this.elements.forEach(e => {
             if (!other.dot.hasSeen(e.id, e.event)) {
-                merged.add(e);
+                merged.add(e)
             }
-        }
+        })
 
-        this.elements = merged;
-        this.dot.merge(other.dot);
+        this.elements = merged
+        this.dot.merge(other.dot)
+        return this
     }
 
-    // Returns the version vector associated with this set.
+    getDot() {
+        return this.dot
+    }
+
     getVersionVector() {
-        return this.dot;
+        return this.getDot()
     }
 
-    // Returns the replica ID of this set.
     getReplicaId() {
-        return this.replicaId;
+        return this.replicaId
+    }
+
+    setReplicaId(replicaId) {
+        this.replicaId = replicaId
     }
 
     toString() {
         return "AWSet{" +
                 "replicaId=" + this.replicaId +
-                ", elements=" + this.getValues() +
+                ", elements=" + JSON.stringify([...this.getValues()]) +
                 ", versionVector=" + this.dot +
-                '}';
+                '}'
     }
 
     toSerializable(valueSerializer = value => value) {

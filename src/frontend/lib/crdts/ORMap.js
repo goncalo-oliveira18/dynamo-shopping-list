@@ -2,58 +2,92 @@ import { ORSet } from "./ORSet.js"
 
 export class ORMap {
     constructor(replicaId) {
-        this.map = new Map();
-        this.replicaId = replicaId;
+        this.replicaId = replicaId
+        this.map = new Map()
     }
 
-    /** Adds a value to the ORSet under the given key. */
     add(key, value) {
-        const orset = new ORSet(this.replicaId)
-        orset.add(value)
-        if (!this.map.has(key)) this.map.set(key, orset);
+        if (!this.map.has(key)) {
+            this.map.set(key, new ORSet(this.replicaId))
+        }
+        this.map.get(key).add(value)
     }
 
-    /** Removes a specific value from the ORSet under the given key. */
     remove(key, value) {
-        if (this.map.has(key)) {
-            this.map.get(key).remove(value);
+        const orSet = this.map.get(key)
+        if (orSet) {
+            orSet.remove(value)
         }
     }
 
-    /** Removes an entire key and its associated ORSet. */
     removeKey(key) {
-        this.map.delete(key);
+        this.map.delete(key)
     }
 
-    /** Returns a snapshot of all keys and their visible values. */
+    getMap() {
+        return new Map(this.map)
+    }
+
+    getReplicaId() {
+        return this.replicaId
+    }
+
     getEntries() {
-        const result = new Map();
-        this.map.forEach((value, key, _) => {
-            const values = value.getValues();
+        const result = new Map()
+        this.map.forEach((value, key) => {
+            const values = value.getValues()
             if (values.size > 0) {
-                result.set(key, values);
+                result.set(key, values)
             }
-        });
-
-        return result;
+        })
+        return result
     }
 
-    /** Merges this ORMap with another replica’s ORMap. */
     merge(other) {
-        other.map.forEach((otherSet, key, _) => {
-            if (this.map.has(key)) {
-                const orset = this.map.get(key);
-                orset.merge(otherSet);
-                this.map.set(key, orset);
-            }
-            else this.map.set(key, otherSet);
-        });
+        if (!(other instanceof ORMap)) return this
+        other.map.forEach((otherSet, key) => {
+            const target = this.map.get(key) ?? new ORSet(this.replicaId)
+            target.merge(otherSet)
+            this.map.set(key, target)
+        })
+        return this
     }
 
     toString() {
         return "ORMap{" +
                 "replicaId=" + this.replicaId +
-                ", entries=" + this.getEntries() +
-                '}';
+                ", entries=" + JSON.stringify(Object.fromEntries(
+                    [...this.getEntries()].map(([k, v]) => [k, [...v]])
+                )) +
+                '}'
+    }
+
+    toSerializable(valueSerializer = value => value) {
+        const map = {}
+        this.map.forEach((orSet, key) => {
+            map[key] = orSet.toSerializable(valueSerializer)
+        })
+        return {
+            replicaId: this.replicaId,
+            map,
+        }
+    }
+
+    static fromSerializable(serialized, { replicaId = 0, valueDeserializer = value => value } = {}) {
+        if (!serialized || typeof serialized !== "object") {
+            return new ORMap(replicaId)
+        }
+        const map = new ORMap(serialized.replicaId ?? replicaId)
+        const entries = serialized.map ?? {}
+        Object.entries(entries).forEach(([key, payload]) => {
+            map.map.set(
+                key,
+                ORSet.fromSerializable(payload, {
+                    replicaId: map.replicaId,
+                    valueDeserializer,
+                })
+            )
+        })
+        return map
     }
 }

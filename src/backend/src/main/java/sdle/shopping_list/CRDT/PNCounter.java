@@ -57,7 +57,7 @@ public class PNCounter<T> implements CRDTSingleMergeable<PNCounter<T>> {
 
 
     @Override
-    public PNCounter merge(PNCounter<T> other) {
+    public PNCounter<T> merge(PNCounter<T> other) {
         this.positiveCounter.merge(other.positiveCounter);
         this.negativeCounter.merge(other.negativeCounter);
         return this;
