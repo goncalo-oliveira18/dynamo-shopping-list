@@ -5,6 +5,23 @@ export class DotValue {
         this.value = value;
     }
 
+    toSerializable(valueSerializer = value => value) {
+        return {
+            id: this.id,
+            event: this.event,
+            value: valueSerializer(this.value),
+        }
+    }
+
+    static fromSerializable(serialized, valueDeserializer = value => value) {
+        if (!serialized) return null
+        return new DotValue(
+            serialized.id,
+            serialized.event,
+            valueDeserializer(serialized.value)
+        )
+    }
+
     toString() {
         return "DottedValue{" +
                 "id=" + this.id +

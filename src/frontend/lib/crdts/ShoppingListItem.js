@@ -16,6 +16,7 @@ export class ShoppingListItem {
         this.target = new PNCounter(replicaId);
         this.acquired = new PNCounter(replicaId);
         this.checked = new LWWRegister(false);
+        this.itemType = ShoppingListItem.ItemType?.QUANTITY ?? "QUANTITY";
     }
 
     // Copy constructor (useful for merge results)
@@ -60,6 +61,9 @@ export class ShoppingListItem {
         this.target.merge(other.target);
         this.acquired.merge(other.acquired);
         this.checked.merge(other.checked);
+        if (other.itemType) {
+            this.itemType = other.itemType;
+        }
     }
 
     /** Getters for current values */
@@ -96,4 +100,32 @@ export class ShoppingListItem {
         return Objects.hash(target, acquired, checked);
     }
     */
+
+    toSerializable() {
+        return {
+            target: this.target.toSerializable(),
+            acquired: this.acquired.toSerializable(),
+            checked: this.checked.toSerializable(),
+            itemType: this.itemType ?? ShoppingListItem.ItemType?.QUANTITY,
+        }
+    }
+
+    static fromSerializable(serialized, replicaId = 0) {
+        if (!serialized || typeof serialized !== "object") {
+            return new ShoppingListItem(replicaId)
+        }
+        const item = new ShoppingListItem(replicaId)
+        if (serialized.itemType) {
+            item.itemType = serialized.itemType
+        }
+        item.target = PNCounter.fromSerializable(serialized.target, replicaId)
+        item.acquired = PNCounter.fromSerializable(serialized.acquired, replicaId)
+        item.checked = LWWRegister.fromSerializable(serialized.checked, false)
+        return item
+    }
+}
+
+ShoppingListItem.ItemType = {
+    CHECKBOX: "CHECKBOX",
+    QUANTITY: "QUANTITY",
 }

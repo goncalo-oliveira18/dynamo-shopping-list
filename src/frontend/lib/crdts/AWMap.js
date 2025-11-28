@@ -54,4 +54,34 @@ export class AWMap {
                 ", map=" + this.getAll() +
                 '}';
     }
+
+    toSerializable(valueSerializer = value => value) {
+        const map = {}
+        this.map.forEach((awSet, key) => {
+            map[key] = awSet.toSerializable(valueSerializer)
+        })
+        return {
+            replicaId: this.replicaId,
+            map,
+        }
+    }
+
+    static fromSerializable(serialized, { replicaId = 0, valueDeserializer = value => value } = {}) {
+        if (!serialized || typeof serialized !== "object") {
+            return new AWMap(replicaId)
+        }
+        const awMap = new AWMap(serialized.replicaId ?? replicaId)
+        awMap.map = new Map()
+        const entries = serialized.map ?? {}
+        Object.entries(entries).forEach(([key, awSetPayload]) => {
+            awMap.map.set(
+                key,
+                AWSet.fromSerializable(awSetPayload, {
+                    replicaId: awMap.replicaId,
+                    valueDeserializer,
+                })
+            )
+        })
+        return awMap
+    }
 }

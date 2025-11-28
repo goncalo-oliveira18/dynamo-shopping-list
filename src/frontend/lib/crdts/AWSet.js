@@ -63,4 +63,29 @@ export class AWSet {
                 ", versionVector=" + this.dot +
                 '}';
     }
+
+    toSerializable(valueSerializer = value => value) {
+        return {
+            replicaId: this.replicaId,
+            elements: [...this.elements].map(element => element.toSerializable(valueSerializer)),
+            dot: this.dot.toSerializable(),
+        }
+    }
+
+    static fromSerializable(serialized, { replicaId = 0, valueDeserializer = value => value } = {}) {
+        if (!serialized || typeof serialized !== "object") {
+            return new AWSet(replicaId)
+        }
+        const set = new AWSet(serialized.replicaId ?? replicaId)
+        set.elements = new Set()
+        const entries = Array.isArray(serialized.elements) ? serialized.elements : []
+        entries.forEach(entry => {
+            const dotValue = DotValue.fromSerializable(entry, valueDeserializer)
+            if (dotValue) {
+                set.elements.add(dotValue)
+            }
+        })
+        set.dot = Dot.fromSerializable(serialized.dot)
+        return set
+    }
 }

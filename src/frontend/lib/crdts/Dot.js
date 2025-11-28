@@ -75,4 +75,23 @@ export class Dot {
     toString() {
         return "VersionVector" + this.versions;
     }
+
+    toSerializable() {
+        const versions = {}
+        this.versions.forEach((value, key) => {
+            versions[key] = value
+        })
+        return { versions }
+    }
+
+    static fromSerializable(serialized) {
+        if (!serialized || typeof serialized !== "object") {
+            return new Dot()
+        }
+        const source = serialized.versions ?? serialized.getAll?.() ?? {}
+        const entries = Array.isArray(source)
+            ? source
+            : Object.entries(source).map(([key, value]) => [Number(key), value])
+        return new Dot(new Map(entries))
+    }
 }

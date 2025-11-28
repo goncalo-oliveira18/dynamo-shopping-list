@@ -31,4 +31,33 @@ export class GCounter {
                 "counters=" + this.counters +
                 '}';
     }
+
+    toSerializable() {
+        const counters = {}
+        this.counters.forEach((value, key) => {
+            counters[key] = value
+        })
+        return {
+            nodeId: this.nodeId,
+            counters,
+        }
+    }
+
+    static fromSerializable(serialized, defaultNodeId = 0) {
+        if (!serialized || typeof serialized !== "object") {
+            return new GCounter(defaultNodeId)
+        }
+        const nodeId = serialized.nodeId ?? defaultNodeId
+        const counter = new GCounter(nodeId)
+        counter.counters = new Map()
+        const source = serialized.counters ?? {}
+        Object.entries(source).forEach(([key, value]) => {
+            const parsedKey = Number.isNaN(Number(key)) ? key : Number(key)
+            counter.counters.set(parsedKey, value)
+        })
+        if (!counter.counters.has(nodeId)) {
+            counter.counters.set(nodeId, counter.counters.get(nodeId) ?? 0)
+        }
+        return counter
+    }
 }

@@ -52,4 +52,19 @@ public class TestShoppingListSerializationAndMerge {
 
         assertTrue(has5, "Merged set should contain the item with target 5");
     }
+
+    @Test
+    public void testDeserializeJsonFromJavaScript() throws Exception {
+        String json = "{\"id\":\"list1\",\"shoppingListItems\":{\"replicaId\":0,\"map\":{\"item1\":{\"replicaId\":0,\"elements\":[{\"id\":0,\"event\":0,\"value\":{\"target\":{\"positiveCounter\":{\"nodeId\":0,\"counters\":{\"0\":3}},\"negativeCounter\":{\"nodeId\":0,\"counters\":{\"0\":0}}},\"acquired\":{\"positiveCounter\":{\"nodeId\":0,\"counters\":{\"0\":0}},\"negativeCounter\":{\"nodeId\":0,\"counters\":{\"0\":0}}},\"checked\":{\"value\":false,\"timestamp\":\"2025-11-28T04:16:43.203Z\"},\"itemType\":\"QUANTITY\"}}],\"dot\":{\"versions\":{\"0\":0}}}}},\"deleted\":{\"value\":false,\"timestamp\":\"2025-11-28T04:16:43.202Z\"}}";
+
+        ShoppingList deserialized = ShoppingList.fromJson(json);
+        assertNotNull(deserialized);
+
+        Set<ShoppingListItem> values = deserialized.getShoppingListItems().get("item1");
+        assertNotNull(values, "AWMap should expose key 'item1' after deserialization");
+        assertFalse(values.isEmpty(), "AWMap 'item1' should not be empty");
+
+        boolean hasTarget3 = values.stream().anyMatch(it -> it.getTarget().getValue() == 3);
+        assertTrue(hasTarget3, "Deserialized item should have target value 3 from provided JSON");
+    }
 }

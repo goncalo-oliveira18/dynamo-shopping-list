@@ -42,4 +42,21 @@ export class PNCounter {
                 ", value=" + this.getValue() +
                 '}';
     }
+
+    toSerializable() {
+        return {
+            positiveCounter: this.positiveCounter.toSerializable(),
+            negativeCounter: this.negativeCounter.toSerializable(),
+        }
+    }
+
+    static fromSerializable(serialized, nodeId = 0) {
+        if (!serialized || typeof serialized !== "object") {
+            return new PNCounter(nodeId)
+        }
+        const counter = new PNCounter(nodeId)
+        counter.positiveCounter = GCounter.fromSerializable(serialized.positiveCounter, nodeId)
+        counter.negativeCounter = GCounter.fromSerializable(serialized.negativeCounter, nodeId)
+        return counter
+    }
 }

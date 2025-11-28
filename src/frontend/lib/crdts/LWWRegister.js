@@ -29,4 +29,22 @@ export class LWWRegister {
                 ", timestamp=" + this.timestamp +
                 '}';
     }
+
+    toSerializable() {
+        return {
+            value: this.value,
+            timestamp: new Date(this.timestamp).toISOString(),
+        }
+    }
+
+    static fromSerializable(serialized, defaultValue = false) {
+        if (!serialized || typeof serialized !== "object") {
+            return new LWWRegister(defaultValue)
+        }
+        const register = new LWWRegister(serialized.value ?? defaultValue)
+        if (serialized.timestamp) {
+            register.timestamp = new Date(serialized.timestamp).getTime()
+        }
+        return register
+    }
 }
