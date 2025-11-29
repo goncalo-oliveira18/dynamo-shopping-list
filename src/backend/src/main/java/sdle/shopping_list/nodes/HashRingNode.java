@@ -67,6 +67,7 @@ public class HashRingNode {
             }
 
             String json = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            System.out.println("Received PUT for key=" + key + " json=" + json);
             if (json.isEmpty()) {
                 exchange.sendResponseHeaders(400, -1);
                 return;
