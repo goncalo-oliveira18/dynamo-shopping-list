@@ -18,6 +18,10 @@ export class ShoppingList {
         return this.shoppingListItems
     }
 
+    getReplicaId() {
+        return this.replicaId
+    }
+
     getDeleted() {
         return this.deleted
     }
@@ -53,10 +57,11 @@ export class ShoppingList {
         if (!serialized || typeof serialized !== "object") {
             return new ShoppingList("", replicaId)
         }
-        const list = new ShoppingList(serialized.id, replicaId)
+        const resolvedReplicaId = replicaId ?? serialized.replicaId ?? 0
+        const list = new ShoppingList(serialized.id, resolvedReplicaId)
         list.shoppingListItems = AWMap.fromSerializable(serialized.shoppingListItems, {
-            replicaId,
-            valueDeserializer: payload => ShoppingListItem.fromSerializable(payload, replicaId),
+            replicaId: resolvedReplicaId,
+            valueDeserializer: payload => ShoppingListItem.fromSerializable(payload, resolvedReplicaId),
         })
         list.deleted = LWWRegister.fromSerializable(serialized.deleted, false)
         return list

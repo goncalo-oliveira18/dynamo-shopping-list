@@ -2,8 +2,6 @@ const BACKEND_URL = process.env.NEXT_PUBLIC_CRDT_SERVER?.trim() || "http://local
 
 async function proxyRequest(method: string, id: string, body?: string) {
   const targetUrl = `${BACKEND_URL}/${method === "GET" ? "get" : "put"}?key=${encodeURIComponent(id)}`
-  console.log(`Proxying ${method} request for id=${id} to ${targetUrl}`)
-  console.log("The id is:", id)
   const backendResponse = await fetch(targetUrl, {
     method,
     headers: { "Content-Type": "application/json" },
@@ -18,11 +16,13 @@ async function proxyRequest(method: string, id: string, body?: string) {
   })
 }
 
-export async function GET(_: Request, { params }: { params: { id: string } }) {
-  return proxyRequest("GET", params.id)
+export async function GET(_: Request, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params
+  return proxyRequest("GET", id)
 }
 
-export async function PUT(request: Request, { params }: { params: { id: string } }) {
+export async function PUT(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params
   const payload = await request.text()
-  return proxyRequest("PUT", params.id, payload)
+  return proxyRequest("PUT", id, payload)
 }

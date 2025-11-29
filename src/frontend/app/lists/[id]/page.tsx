@@ -11,15 +11,6 @@ import { ShoppingListItem } from "@/lib/crdts/ShoppingListItem.js"
 import { useShoppingList } from "@/hooks/useCRDT"
 import { useReplicaId } from "@/hooks/useReplicaId"
 
-interface ShoppingItemView {
-  id: string
-  name: string
-  targetQuantity: number
-  acquiredQuantity: number
-  checked: boolean
-  isSimpleCheckbox: boolean // Derived from CRDT item type
-}
-
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
 export default function ShoppingListPage() {
@@ -30,6 +21,7 @@ export default function ShoppingListPage() {
   const [targetQuantity, setTargetQuantity] = useState("1")
   const [formError, setFormError] = useState("")
   const replicaId = useReplicaId()
+  console.log("Replica ID:", replicaId)
 
   const rawId = typeof params?.id === "string" ? params.id : Array.isArray(params?.id) ? params?.id[0] : undefined
 
@@ -50,16 +42,7 @@ export default function ShoppingListPage() {
     return list.getShoppingListItems().getAll()
   }, [list])
 
-  const items: ShoppingItemView[] = useMemo(() => {
-    return Array.from(itemsMap.entries()).map(([id, item]) => ({
-      id,
-      name: id,
-      targetQuantity: item.getTargetValue(),
-      acquiredQuantity: item.getAcquiredValue(),
-      checked: item.isCheckedValue(),
-      isSimpleCheckbox: item.itemType === ShoppingListItem.ItemType.CHECKBOX,
-    }))
-  }, [itemsMap])
+  const items = useMemo(() => Array.from(itemsMap.entries()), [itemsMap])
 
   const mutateItem = useCallback(
     (id: string, mutator: (item: ShoppingListItem) => void) => {
@@ -181,42 +164,47 @@ export default function ShoppingListPage() {
               <p className="text-center text-muted-foreground py-8">No items yet. Add your first item above!</p>
             ) : (
               <ul className="space-y-2">
-                {items.map((item) => (
-                  <li key={item.id} className="flex items-center gap-3 p-3 rounded-lg border bg-card">
-                    {item.isSimpleCheckbox ? (
+                {items.map(([id, item]) => {
+                  const isCheckbox = item.itemType === ShoppingListItem.ItemType.CHECKBOX
+                  const acquired = item.getAcquiredValue()
+                  const target = item.getTargetValue()
+                  const checked = item.isCheckedValue()
+                  return (
+                    <li key={id} className="flex items-center gap-3 p-3 rounded-lg border bg-card">
+                      {isCheckbox ? (
                       <>
                         <Checkbox
-                          checked={item.checked}
-                          onCheckedChange={(checked) => handleToggleChecked(item.id, checked === true)}
-                          aria-label={`Mark ${item.name} as complete`}
+                          checked={checked}
+                          onCheckedChange={(next) => handleToggleChecked(id, next === true)}
+                          aria-label={`Mark ${id} as complete`}
                         />
                         <span
-                          className={`flex-1 ${item.checked ? "line-through text-muted-foreground" : "text-foreground"}`}
+                          className={`flex-1 ${checked ? "line-through text-muted-foreground" : "text-foreground"}`}
                         >
-                          {item.name}
+                          {id}
                         </span>
                       </>
                     ) : (
                       <>
-                        <span className="flex-1 text-foreground">{item.name}</span>
+                        <span className="flex-1 text-foreground">{id}</span>
                         <div className="flex items-center gap-2">
                           <Button
                             variant="outline"
                             size="icon"
-                            onClick={() => handleDecrement(item.id)}
-                            disabled={item.acquiredQuantity === 0}
+                            onClick={() => handleDecrement(id)}
+                            disabled={acquired === 0}
                             className="h-8 w-8"
                           >
                             <Minus className="h-3 w-3" />
                           </Button>
-                          <span className="text-sm font-medium min-w-[3rem] text-center">
-                            {item.acquiredQuantity}/{item.targetQuantity}
+                          <span className="text-sm font-medium min-w-12 text-center">
+                            {acquired}/{target}
                           </span>
                           <Button
                             variant="outline"
                             size="icon"
-                            onClick={() => handleIncrement(item.id)}
-                            disabled={item.acquiredQuantity === item.targetQuantity}
+                            onClick={() => handleIncrement(id)}
+                            disabled={acquired === target}
                             className="h-8 w-8"
                           >
                             <Plus className="h-3 w-3" />
@@ -225,23 +213,23 @@ export default function ShoppingListPage() {
                         <Input
                           type="number"
                           min="1"
-                          value={item.targetQuantity}
-                          onChange={(e) => handleTargetChange(item.id, Number.parseInt(e.target.value, 10) || 1)}
+                          value={target}
+                          onChange={(e) => handleTargetChange(id, Number.parseInt(e.target.value, 10) || 1)}
                           className="w-16 h-8 text-center text-sm"
-                          aria-label={`Target quantity for ${item.name}`}
+                          aria-label={`Target quantity for ${id}`}
                         />
                       </>
                     )}
                     <Button
                       variant="ghost"
                       size="icon"
-                      onClick={() => handleRemoveItem(item.id)}
-                      aria-label={`Remove ${item.name}`}
+                      onClick={() => handleRemoveItem(id)}
+                      aria-label={`Remove ${id}`}
                     >
                       <Trash2 className="h-4 w-4 text-muted-foreground hover:text-destructive" />
                     </Button>
                   </li>
-                ))}
+                )})}
               </ul>
             )}
 

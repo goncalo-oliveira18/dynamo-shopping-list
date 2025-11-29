@@ -134,9 +134,10 @@ export class AWMap {
         if (!serialized || typeof serialized !== "object") {
             return new AWMap(replicaId)
         }
-        const awMap = new AWMap(serialized.replicaId ?? replicaId)
+        const resolvedReplicaId = replicaId ?? serialized.replicaId ?? 0
+        const awMap = new AWMap(resolvedReplicaId)
         awMap.dotContext = Dot.fromSerializable(serialized.dotContext)
-        awMap.keys = AWSet.fromSerializable(serialized.keys, { replicaId: awMap.replicaId })
+        awMap.keys = AWSet.fromSerializable(serialized.keys, { replicaId: resolvedReplicaId })
         awMap.values = new Map()
         const entries = serialized.values ?? {}
         Object.entries(entries).forEach(([key, payload]) => {

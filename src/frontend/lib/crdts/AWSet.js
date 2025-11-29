@@ -82,7 +82,8 @@ export class AWSet {
         if (!serialized || typeof serialized !== "object") {
             return new AWSet(replicaId)
         }
-        const set = new AWSet(serialized.replicaId ?? replicaId)
+        const resolvedReplicaId = replicaId ?? serialized.replicaId ?? 0
+        const set = new AWSet(resolvedReplicaId)
         set.elements = new Set()
         const entries = Array.isArray(serialized.elements) ? serialized.elements : []
         entries.forEach(entry => {

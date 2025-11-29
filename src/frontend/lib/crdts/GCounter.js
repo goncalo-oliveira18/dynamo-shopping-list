@@ -42,20 +42,20 @@ export class GCounter {
         }
     }
 
-    static fromSerializable(serialized, defaultNodeId = 0) {
+    static fromSerializable(serialized, defaultNodeId ) {
         if (!serialized || typeof serialized !== "object") {
             return new GCounter(defaultNodeId)
         }
-        const nodeId = serialized.nodeId ?? defaultNodeId
-        const counter = new GCounter(nodeId)
+        const resolvedNodeId = defaultNodeId ?? serialized.nodeId ?? 0
+        const counter = new GCounter(resolvedNodeId)
         counter.counters = new Map()
         const source = serialized.counters ?? {}
         Object.entries(source).forEach(([key, value]) => {
             const parsedKey = Number.isNaN(Number(key)) ? key : Number(key)
             counter.counters.set(parsedKey, value)
         })
-        if (!counter.counters.has(nodeId)) {
-            counter.counters.set(nodeId, counter.counters.get(nodeId) ?? 0)
+        if (!counter.counters.has(resolvedNodeId)) {
+            counter.counters.set(resolvedNodeId, counter.counters.get(resolvedNodeId) ?? 0)
         }
         return counter
     }
