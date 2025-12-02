@@ -1,5 +1,7 @@
 package sdle.shopping_list.hashring;
 
+import java.util.Objects;
+
 public class HashRingNode {
     private String nodeId;
     private String nodeAddress;
@@ -55,6 +57,25 @@ public class HashRingNode {
         return weight;
     }
 
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (o == null || getClass() != o.getClass()) return false;
+        HashRingNode that = (HashRingNode) o;
+        return Objects.equals(nodeId, that.nodeId);
+    }
 
+    @Override
+    public int hashCode() {
+        return Objects.hash(nodeId);
+    }
+
+    @Override
+    public String toString() {
+        return "HashRingNode{" +
+               "nodeId='" + nodeId + '\'' +
+               ", address='" + nodeAddress + ":" + nodePort + '\'' +
+               '}';
+    }
 }
 

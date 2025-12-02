@@ -2,19 +2,20 @@ package sdle.shopping_list.network;
 
 import java.io.IOException;
 import java.io.OutputStream;
-import java.net.HttpURLConnection;
 import java.net.InetSocketAddress;
-import java.net.URL;
-import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
 import sdle.shopping_list.database.DatabaseManager;
 import sdle.shopping_list.gossip.GossipManager;
-import sdle.shopping_list.gossip.GossipMessage;
 import sdle.shopping_list.hashring.HashRing;
 import sdle.shopping_list.hashring.HashRingNode;
 
@@ -24,12 +25,15 @@ public class ServerNode {
     private final DatabaseManager db;
     private final HashRing clusterRing;
     private final GossipManager gossipManager;
+    private final ZeroMQManager zmqManager;
 
     public ServerNode(HashRingNode nodeInfo, String dbPath, HashRing clusterRing, List<HashRingNode> seedNodes) {
         this.nodeInfo = nodeInfo;
         this.db = new DatabaseManager(dbPath);
         this.clusterRing = clusterRing;
         this.gossipManager = new GossipManager(nodeInfo, db, clusterRing, seedNodes);
+        this.zmqManager = new ZeroMQManager(nodeInfo, db, clusterRing, gossipManager);
+        this.gossipManager.setZmqManager(zmqManager);
     }
 
     /** Starts the node server */
@@ -37,47 +41,14 @@ public class ServerNode {
         HttpServer server = HttpServer.create(new InetSocketAddress(nodeInfo.getNodePort()), 0);
         System.out.println("[INFO] Server running at port " + nodeInfo.getNodePort());
 
+        // HTTP endpoints for client requests\
         server.createContext("/put", this::handlePut);
-        server.createContext("/replica/put", this::handleReplicaPut);
         server.createContext("/get", this::handleGet);
-        server.createContext("/gossip", this::handleGossip);
 
         new Thread(server::start).start();
 
-        // Start gossip protocol after server is running
-        gossipManager.start();
-    }
-
-    /** Handles gossip messages */
-    private void handleGossip(HttpExchange exchange) throws IOException {
-        if (!exchange.getRequestMethod().equalsIgnoreCase("POST")) {
-            exchange.sendResponseHeaders(405, -1);
-            return;
-        }
-
-        String json = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
-        if (json.isEmpty()) {
-            exchange.sendResponseHeaders(400, -1);
-            return;
-        }
-
-        try {
-            GossipMessage incomingMsg = GossipMessage.fromJson(json);
-
-            // Retrieve source node ID from header
-            String sourceNodeId = exchange.getRequestHeaders().getFirst("X-Gossip-Source");
-            if (sourceNodeId == null || sourceNodeId.isEmpty()) {
-                // Fallback: try to infer from message (legacy)
-                sourceNodeId = incomingMsg.getMembers().isEmpty() ? "unknown" : 
-                               incomingMsg.getMembers().get(0).getNode().getNodeId();
-            }
-
-            GossipMessage response = gossipManager.handleIncomingGossip(incomingMsg, sourceNodeId);
-            sendResponse(exchange, response.toJson());
-        } catch (IOException e) {
-            System.err.println("[ERROR] Failed to handle gossip: " + e.getMessage());
-            exchange.sendResponseHeaders(500, -1);
-        }
+        // Start ZeroMQ manager for all inter-node communication
+        zmqManager.start();
     }
 
     /** Handles client PUT requests */
@@ -95,7 +66,6 @@ public class ServerNode {
             return;
         }
 
-        // Read body first (we may forward it to the coordinator)
         String json = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
         if (json.isEmpty()) {
             exchange.sendResponseHeaders(400, -1);
@@ -109,25 +79,26 @@ public class ServerNode {
             return;
         }
 
-        // Check if coordinator is UP (via gossip manager)
         List<HashRingNode> upNodes = gossipManager.getUpNodes();
         boolean coordinatorIsUp = upNodes.stream()
             .anyMatch(n -> n.getNodeId().equals(coordinator.getNodeId()));
-
+        // TODO handle coordinator down case
         if (!coordinatorIsUp) {
             System.err.println("[ERROR] Coordinator " + coordinator.getNodeId() + " is not UP");
             exchange.sendResponseHeaders(503, -1); // Service unavailable
             return;
         }
 
-        if (!coordinator.equals(nodeInfo)) {
-            // Not the coordinator: forward the PUT to the coordinator node
+        if (!coordinator.getNodeId().equals(nodeInfo.getNodeId())) {
+            // Not the coordinator: forward to coordinator via ZeroMQ
             System.out.println("[INFO] Forwarding PUT for key=" + key + " to coordinator=" + coordinator.getNodeId());
             try {
-                String resp = forwardPutToCoordinator(coordinator, key, json);
-                sendResponse(exchange, resp);
-            } catch (IOException e) {
-                System.err.println("[ERROR] Failed forwarding PUT to coordinator " + coordinator.getNodeId());
+                ForwardPutCommand cmd = new ForwardPutCommand(coordinator.getNodeId(), key, json);
+                zmqManager.submitCommand(cmd);
+                String result = cmd.getFuture().get(5, TimeUnit.SECONDS);
+                sendResponse(exchange, result);
+            } catch (Exception e) {
+                System.err.println("[ERROR] Failed forwarding PUT to coordinator: " + e.getMessage());
                 exchange.sendResponseHeaders(502, -1);
             }
             return;
@@ -139,72 +110,13 @@ public class ServerNode {
         db.put(key, json);
         System.out.println("[INFO] Stored key locally: " + key);
 
-        // Replicate asynchronously (only to UP nodes)
+        // Replicate asynchronously (only to UP nodes) via ZeroMQ
         new Thread(() -> replicatePut(key, json)).start();
 
         sendResponse(exchange, "Stored key=" + key);
     }
 
-    /** Forwards a client PUT to the coordinator node and returns the coordinator response body */
-    private String forwardPutToCoordinator(HashRingNode coordinator, String key, String json) throws IOException {
-        String encKey = URLEncoder.encode(key, StandardCharsets.UTF_8.toString());
-        String urlString = "http://" + coordinator.getNodeAddress() + ":" + coordinator.getNodePort() + "/put?key=" + encKey;
-        URL url = new URL(urlString);
-
-        HttpURLConnection con = (HttpURLConnection) url.openConnection();
-        con.setRequestMethod("PUT");
-        con.setDoOutput(true);
-        con.setRequestProperty("Content-Type", "application/json");
-        con.setConnectTimeout(2000);
-        con.setReadTimeout(2000);
-
-        try (OutputStream os = con.getOutputStream()) {
-            os.write(json.getBytes(StandardCharsets.UTF_8));
-        }
-
-        int responseCode = con.getResponseCode();
-        switch (responseCode) {
-            case 200 -> {
-                try (var is = con.getInputStream()) {
-                    return new String(is.readAllBytes(), StandardCharsets.UTF_8);
-                }
-            }
-            case 404 -> throw new IOException("Coordinator returned 404");
-            default -> throw new IOException("Coordinator responded with status code: " + responseCode);
-        }
-    }
-
-    /** Handles internal replication PUT requests
-     *  This wont be http request in a real system, but for simplicity we use HTTP here
-     * */
-    private void handleReplicaPut(HttpExchange exchange) throws IOException {
-        if (!exchange.getRequestMethod().equalsIgnoreCase("PUT")) {
-            exchange.sendResponseHeaders(405, -1);
-            return;
-        }
-
-        String query = exchange.getRequestURI().getQuery();
-        String key = getQueryParam(query, "key");
-
-        if (key == null) {
-            exchange.sendResponseHeaders(400, -1);
-            return;
-        }
-
-        String json = new String(exchange.getRequestBody().readAllBytes());
-        if (json.isEmpty()) {
-            exchange.sendResponseHeaders(400, -1);
-            return;
-        }
-
-        // Replica nodes just store data directly
-        db.put(key, json);
-        System.out.println("[INFO] Replica PUT stored key=" + key);
-
-        sendResponse(exchange, "Replica stored key=" + key);
-    }
-
-    /** Handles GET requests */
+    /** Handles client GET requests */
     private void handleGet(HttpExchange exchange) throws IOException {
         if (!exchange.getRequestMethod().equalsIgnoreCase("GET")) {
             exchange.sendResponseHeaders(405, -1);
@@ -222,7 +134,7 @@ public class ServerNode {
         HashRingNode coordinator = clusterRing.getCoordinator(key);
         String response;
 
-        if (coordinator != null && coordinator.equals(nodeInfo)) {
+        if (coordinator != null && coordinator.getNodeId().equals(nodeInfo.getNodeId())) {
             // I am the coordinator for this key
             String value = db.get(key);
             if (value != null) {
@@ -237,16 +149,20 @@ public class ServerNode {
             boolean coordinatorIsUp = upNodes.stream()
                 .anyMatch(n -> n.getNodeId().equals(coordinator.getNodeId()));
 
+            // TODO handle coordinator down case
             if (!coordinatorIsUp) {
                 System.err.println("[ERROR] Coordinator " + coordinator.getNodeId() + " is not UP");
                 exchange.sendResponseHeaders(503, -1);
                 return;
             }
 
-            // Forward GET to coordinator
+            // Forward GET to coordinator via ZeroMQ
             try {
-                response = forwardGetRequest(coordinator, key);
-            } catch (IOException e) {
+                ForwardGetCommand cmd = new ForwardGetCommand(coordinator.getNodeId(), key);
+                zmqManager.submitCommand(cmd);
+                response = cmd.getFuture().get(5, TimeUnit.SECONDS);
+            } catch (Exception e) {
+                System.err.println("[ERROR] Failed forwarding GET: " + e.getMessage());
                 exchange.sendResponseHeaders(502, -1);
                 return;
             }
@@ -258,85 +174,63 @@ public class ServerNode {
         sendResponse(exchange, response);
     }
 
-    /** Forwards GET to coordinator node */
-    private String forwardGetRequest(HashRingNode coordinator, String key) throws IOException {
-        String urlString = "http://" + coordinator.getNodeAddress() + ":" + coordinator.getNodePort() + "/get?key=" + key;
-        URL url = new URL(urlString);
-
-        HttpURLConnection con = (HttpURLConnection) url.openConnection();
-        con.setRequestMethod("GET");
-        con.setConnectTimeout(2000);
-        con.setReadTimeout(2000);
-
-        int responseCode = con.getResponseCode();
-
-        switch (responseCode) {
-            case 200 -> {
-                try (var is = con.getInputStream()) {
-                    return new String(is.readAllBytes(), "UTF-8");
-                }
-            }
-            case 404 -> throw new IOException("Key not found on coordinator");
-            default -> throw new IOException("Coordinator responded with status code: " + responseCode);
-        }
-    }
-
-    /** Replicates PUT to all UP nodes in preference list asynchronously */
+    /** Replicates PUT to all UP nodes in preference list using ZeroMQ */
     private void replicatePut(String key, String json) {
         List<HashRingNode> replicas = clusterRing.getPreferenceList(key);
         List<HashRingNode> upNodes = gossipManager.getUpNodes();
+        
+        int writeQuorum = (clusterRing.getReplicationFactor() / 2) + 1;
+        List<CompletableFuture<String>> futures = new ArrayList<>();
 
         for (HashRingNode replica : replicas) {
             if (replica.getNodeId().equals(nodeInfo.getNodeId())) continue; // skip self
 
-            // Only replicate to UP nodes
             boolean isUp = upNodes.stream()
                 .anyMatch(n -> n.getNodeId().equals(replica.getNodeId()));
-
+            // TODO If replica is SUSPECT use hinted handoff
             if (!isUp) {
-                System.out.println("[WARN] Skipping replication to non-UP node: " + replica.getNodeId());
+                HashRingNode surrogate = findSurrogateNode(replica);
+                if (surrogate != null) {
+                    zmqManager.submitCommand(new HintedHandoffCommand(surrogate.getNodeId(), replica.getNodeId(), key, json));
+                }
                 continue;
             }
 
-            new Thread(() -> {
-                try {
-                    sendHttpReplicaPut(replica, key, json);
-                } catch (IOException e) {
-                    System.err.println("[ERROR] Failed to replicate key=" + key + " to node " + replica.getNodeId());
-                }
-            }).start();
+            CompletableFuture<String> future = zmqManager.sendPutReplica(replica.getNodeId(), key, json);
+            futures.add(future);
         }
+        
+        CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new))
+            .orTimeout(2, TimeUnit.SECONDS)
+            .exceptionally(ex -> {
+                System.err.println("[ERROR] Replication failed for key=" + key);
+                return null;
+            });
+    }
+    /** Finds a surrogate node for hinted handoff */
+    private HashRingNode findSurrogateNode(HashRingNode failedNode) {
+        List<HashRingNode> upNodes = gossipManager.getUpNodes();
+        if (upNodes.isEmpty()) return null;
+                // Convert upNodes to a Set for faster lookup
+        Set<String> upNodeIds = upNodes.stream()
+            .map(HashRingNode::getNodeId)
+            .collect(Collectors.toSet());
+        
+        HashRingNode candidate = clusterRing.getNextHashRingNode(failedNode);
+        while (candidate != null) {
+            if (upNodeIds.contains(candidate.getNodeId())) {
+                return candidate;
+            }
+            candidate = clusterRing.getNextHashRingNode(candidate);
+        }
+        
+        return null;
     }
 
-    /** Sends HTTP PUT request to another node’s /replica/put endpoint */
-    private void sendHttpReplicaPut(HashRingNode replica, String key, String json) throws IOException {
-        String urlString = "http://" + replica.getNodeAddress() + ":" + replica.getNodePort() + "/replica/put?key=" + key;
-        URL url = new URL(urlString);
-
-        HttpURLConnection con = (HttpURLConnection) url.openConnection();
-        con.setRequestMethod("PUT");
-        con.setDoOutput(true);
-        con.setRequestProperty("Content-Type", "application/json");
-        con.setConnectTimeout(2000);
-        con.setReadTimeout(2000);
-
-        try (OutputStream os = con.getOutputStream()) {
-            os.write(json.getBytes("UTF-8"));
-        }
-
-        int responseCode = con.getResponseCode();
-        if (responseCode != 200) {
-            System.err.println("[WARN] Replication HTTP " + responseCode + " for key=" + key + " to node " + replica.getNodeId());
-        } else {
-            System.out.println("[INFO] Replicated key=" + key + " to node " + replica.getNodeId());
-        }
-
-        con.disconnect();
-    }
-
-     /** Graceful shutdown */
+    /** Graceful shutdown */
     public void shutdown() {
         System.out.println("[INFO] Shutting down node " + nodeInfo.getNodeId());
+        zmqManager.shutdown();
         gossipManager.shutdown();
         db.close();
     }
@@ -363,5 +257,57 @@ public class ServerNode {
 
     public HashRingNode getNodeInfo() {
         return nodeInfo;
+    }
+}
+
+class HintedHandoffCommand extends Command {
+    private final String surrogateNodeId;
+    private final String targetNodeId;
+    private final String key;
+    private final String value;
+    
+    public HintedHandoffCommand(String surrogateNodeId, String targetNodeId, String key, String value) {
+        this.surrogateNodeId = surrogateNodeId;
+        this.targetNodeId = targetNodeId;
+        this.key = key;
+        this.value = value;
+    }
+    
+    @Override
+    public void execute(ZeroMQManager zmqManager) {
+        System.out.println("[HANDOFF] Storing key=" + key + " at surrogate " + surrogateNodeId + " for target " + targetNodeId);
+        // ZMQ manager will send HINTED_HANDOFF message
+    }
+}
+
+class ForwardPutCommand extends Command {
+    private final String targetNodeId;
+    private final String key;
+    private final String value;
+    
+    public ForwardPutCommand(String targetNodeId, String key, String value) {
+        this.targetNodeId = targetNodeId;
+        this.key = key;
+        this.value = value;
+    }
+    
+    @Override
+    public void execute(ZeroMQManager zmqManager) {
+        zmqManager.sendForwardPut(targetNodeId, key, value, future);
+    }
+}
+
+class ForwardGetCommand extends Command {
+    private final String targetNodeId;
+    private final String key;
+    
+    public ForwardGetCommand(String targetNodeId, String key) {
+        this.targetNodeId = targetNodeId;
+        this.key = key;
+    }
+    
+    @Override
+    public void execute(ZeroMQManager zmqManager) {
+        zmqManager.sendForwardGet(targetNodeId, key, future);
     }
 }

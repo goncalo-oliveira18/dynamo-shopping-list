@@ -1,10 +1,5 @@
 package sdle.shopping_list.gossip;
 
-import java.io.IOException;
-import java.io.OutputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -12,7 +7,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -22,6 +16,7 @@ import java.util.stream.Collectors;
 import sdle.shopping_list.database.DatabaseManager;
 import sdle.shopping_list.hashring.HashRing;
 import sdle.shopping_list.hashring.HashRingNode;
+import sdle.shopping_list.network.ZeroMQManager;
 
 /**
  * Manages gossip protocol for cluster membership.
@@ -32,6 +27,8 @@ public class GossipManager {
     private final HashRing hashRing;
     private final Map<String, MembershipEntry> membershipTable;
     private final ScheduledExecutorService scheduler;
+    
+    private ZeroMQManager zmqManager; // Add this field
     
     private static final long GOSSIP_INTERVAL_MS = 5000; // Gossip every 5 seconds
     private static final int GOSSIP_FANOUT = 3; // Number of nodes to gossip with each round
@@ -44,6 +41,13 @@ public class GossipManager {
         this.scheduler = Executors.newScheduledThreadPool(2);
         
         initializeMembership(seedNodes);
+    }
+    
+    /**
+     * Set ZeroMQ manager reference (called after both managers are constructed).
+     */
+    public void setZmqManager(ZeroMQManager zmqManager) {
+        this.zmqManager = zmqManager;
     }
 
     /**
@@ -101,109 +105,6 @@ public class GossipManager {
         System.out.println("[GOSSIP] Initialized with " + membershipTable.size() + " members");
     }
 
-    /**
-     * Start gossip protocol.
-     */
-    public void start() {
-        // Periodic gossip
-        scheduler.scheduleAtFixedRate(this::gossipRound, 
-            GOSSIP_INTERVAL_MS, GOSSIP_INTERVAL_MS, TimeUnit.MILLISECONDS);
-
-        
-        System.out.println("[GOSSIP] Gossip protocol started");
-    }
-
-    /**
-     * Perform one round of gossip.
-     */
-    private void gossipRound() {
-        try {
-            // Select random UP nodes to gossip with
-            List<MembershipEntry> targets = selectGossipTargets();
-            
-            if (targets.isEmpty()) {
-                System.out.println("[GOSSIP] No UP nodes to gossip with");
-                return;
-            }
-
-            // Prepare gossip message with all membership info
-            GossipMessage message = new GossipMessage(new ArrayList<>(membershipTable.values()));
-            String json = message.toJson();
-
-            // Send gossip to each target
-            for (MembershipEntry target : targets) {
-                CompletableFuture.runAsync(() -> sendGossip(target, json));
-            }
-        } catch (Exception e) {
-            System.err.println("[GOSSIP] Error in gossip round: " + e.getMessage());
-        }
-    }
-
-    /**
-     * Select random nodes for gossiping.
-     * Select from UP nodes, with a small chance to include SUSPECT nodes.
-     */
-    private List<MembershipEntry> selectGossipTargets() {
-        List<MembershipEntry> candidates = membershipTable.values().stream()
-            .filter(e -> !e.getNode().getNodeId().equals(selfNode.getNodeId()))
-            .filter(e ->
-                e.getState() == MembershipState.UP ||
-                (e.getState() == MembershipState.SUSPECT && Math.random() < 0.2)
-            )
-            .collect(Collectors.toList());
-
-        Collections.shuffle(candidates);
-        return candidates.stream().limit(GOSSIP_FANOUT).collect(Collectors.toList());
-    }
-
-
-    /**
-     * Send gossip message to a node.
-     */
-    private void sendGossip(MembershipEntry entry, String json) {
-        HashRingNode target = entry.getNode();
-        try {
-            String urlString = "http://" + target.getNodeAddress() + ":" + 
-                             target.getNodePort() + "/gossip";
-            URL url = new URL(urlString);
-            
-            HttpURLConnection con = (HttpURLConnection) url.openConnection();
-            con.setRequestMethod("POST");
-            con.setDoOutput(true);
-            con.setRequestProperty("Content-Type", "application/json");
-            // Add sender node ID as custom header
-            con.setRequestProperty("X-Gossip-Source", selfNode.getNodeId());
-            con.setConnectTimeout(2000);
-            con.setReadTimeout(2000);
-
-            try (OutputStream os = con.getOutputStream()) {
-                os.write(json.getBytes(StandardCharsets.UTF_8));
-            }
-
-            int responseCode = con.getResponseCode();
-            if (responseCode == 200) {
-                // Read response (peer's membership info)
-                String response = new String(con.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-                GossipMessage responseMsg = GossipMessage.fromJson(response);
-                System.out.println("[GOSSIP] Received gossip response from " + target.getNodeId());
-                mergeGossip(responseMsg, target.getNodeId());
-            }
-            con.disconnect();
-        } catch (IOException e) {
-            System.err.println("[GOSSIP] Failed to gossip with " + target.getNodeId() + ": " + e.getMessage());
-            entry.incrementFailure();
-            if (entry.getState() == MembershipState.UP && entry.getFailureCount() >= 3) {
-                updateMembershipState(entry, MembershipState.SUSPECT);
-                System.out.println("[GOSSIP] Marked UP node as SUSPECT: " + target.getNodeId());
-                updateHashRing();
-            }
-            else if (entry.getState() == MembershipState.SUSPECT && entry.getFailureCount() >= 6) {
-                updateMembershipState(entry, MembershipState.DOWN);
-                System.out.println("[GOSSIP] Marked SUSPECT node as DOWN: " + target.getNodeId());
-                // No need to update hash ring - SUSPECT nodes are not in it
-            }
-        }
-    }
 
     /**
      * Handle incoming gossip from a peer.
@@ -228,11 +129,6 @@ public class GossipManager {
             System.out.println("[GOSSIP] Processing incoming membership entry: " + incoming);
             String nodeId = incoming.getNode().getNodeId();
             
-            // Skip self - never add own entry to membership table
-            if (nodeId.equals(selfNode.getNodeId())) {
-                continue;
-            }
-            
             MembershipEntry existing = membershipTable.get(nodeId);
             
             // Check if this is a new UP node
@@ -240,6 +136,10 @@ public class GossipManager {
                                   && incoming.getState() == MembershipState.UP;
             
             if (existing == null || incoming.isNewerThan(existing)) {
+                if(nodeId.equals(selfNode.getNodeId())) {
+                    // Make sure we never demote ourselves
+                    incoming.setState(MembershipState.UP);
+                }
                 membershipTable.put(nodeId, incoming);
                 changed = true;
                 System.out.println("[GOSSIP] Updated membership: " + incoming);
@@ -331,41 +231,21 @@ public class GossipManager {
     }
 
     /**
-     * Transfer a key-value pair to another node via replica PUT.
+     * Transfer a key-value pair to another node via ZeroMQ rebalance PUT.
+     * This is called during rebalancing when new nodes join.
      */
     private void transferKeyToNode(HashRingNode targetNode, String key, String value) {
         System.out.println("[GOSSIP] Transferring key '" + key + "' to node " + targetNode.getNodeId());
         
-        try {
-            String urlString = "http://" + targetNode.getNodeAddress() + ":" + 
-                             targetNode.getNodePort() + "/replica/put?key=" + key;
-            URL url = new URL(urlString);
-            
-            HttpURLConnection con = (HttpURLConnection) url.openConnection();
-            con.setRequestMethod("PUT");
-            con.setDoOutput(true);
-            con.setRequestProperty("Content-Type", "application/json");
-            con.setConnectTimeout(2000);
-            con.setReadTimeout(2000);
-
-            try (OutputStream os = con.getOutputStream()) {
-                os.write(value.getBytes(StandardCharsets.UTF_8));
-            }
-
-            int responseCode = con.getResponseCode();
-            if (responseCode == 200) {
-                System.out.println("[GOSSIP] Successfully transferred key '" + key + "' to " + targetNode.getNodeId());
-            } else {
-                System.err.println("[GOSSIP] Failed to transfer key '" + key + "' to " + 
-                                 targetNode.getNodeId() + " - HTTP " + responseCode);
-            }
-            con.disconnect();
-        } catch (IOException e) {
-            System.err.println("[GOSSIP] Error transferring key '" + key + "' to " + 
-                             targetNode.getNodeId() + ": " + e.getMessage());
+        if (zmqManager == null) {
+            System.err.println("[GOSSIP] ZeroMQManager not set, cannot transfer key");
+            return;
         }
+        
+        // Use ZeroMQ manager to send rebalance PUT
+        zmqManager.sendRebalancePut(targetNode.getNodeId(), key, value);
     }
-
+    
     /**
      * Update HashRing with current UP nodes only.
      */
@@ -402,18 +282,13 @@ public class GossipManager {
     public void shutdown() {
         System.out.println("[GOSSIP] Starting graceful shutdown...");
 
-        // Gossip LEAVING state to all UP nodes
-        List<MembershipEntry> upNodes = membershipTable.values().stream()
-            .filter(e -> e.getState() == MembershipState.UP)
-            .filter(e -> !e.getNode().getNodeId().equals(selfNode.getNodeId()))
-            .collect(Collectors.toList());
-
-        GossipMessage leavingMsg = new GossipMessage(new ArrayList<>(membershipTable.values()));
-        String json = leavingMsg.toJson();
-
-        for (MembershipEntry target : upNodes) {
-            sendGossip(target, json);
+        // Mark self as LEAVING
+        MembershipEntry selfEntry = membershipTable.get(selfNode.getNodeId());
+        if (selfEntry != null) {
+            updateMembershipState(selfEntry, MembershipState.LEAVING);
         }
+
+        // Note: LEAVING state gossip is handled by ZeroMQ manager's periodic gossip
 
         // Shut down scheduler
         scheduler.shutdown();
@@ -443,5 +318,65 @@ public class GossipManager {
     // HACK: For testing purposes: add entry directly
     public void addToMembershipTable(String nodeId, MembershipEntry entry){
         membershipTable.put(nodeId, entry);
+    }
+
+    /**
+     * Mark a node as responsive (promote SUSPECT to UP).
+     */
+    public synchronized void markNodeResponsive(String nodeId) {
+        if (nodeId.equals(selfNode.getNodeId())) return;
+        
+        MembershipEntry entry = membershipTable.get(nodeId);
+        if (entry != null && entry.getState() != MembershipState.UP) {
+            updateMembershipState(entry, MembershipState.UP);
+            entry.resetFailure();
+            updateHashRing();
+            persistMembership();
+            
+            Set<String> newNodes = new HashSet<>();
+            newNodes.add(nodeId);
+            handleNewNodesJoined(newNodes);
+            
+            System.out.println("[GOSSIP] Node " + nodeId + " promoted to UP");
+        }
+    }
+    
+    /**
+     * Mark a node as unresponsive (UP -> SUSPECT or increment failure count).
+     */
+    public synchronized void markNodeUnresponsive(String nodeId) {
+        if (nodeId.equals(selfNode.getNodeId())) return;
+        
+        MembershipEntry entry = membershipTable.get(nodeId);
+        if (entry == null) return;
+        
+        entry.incrementFailure();
+        
+        if (entry.getState() == MembershipState.UP && entry.getFailureCount() >= 1) {
+            updateMembershipState(entry, MembershipState.SUSPECT);
+            System.out.println("[GOSSIP] Marked node as SUSPECT: " + nodeId);
+            updateHashRing();
+            persistMembership();
+        } else if (entry.getState() == MembershipState.SUSPECT && entry.getFailureCount() >= 3) {
+            updateMembershipState(entry, MembershipState.DOWN);
+            System.out.println("[GOSSIP] Marked node as DOWN: " + nodeId);
+            persistMembership();
+        }
+    }
+    
+    /**
+     * Select gossip targets (exposed for ZMQ manager).
+     */
+    public List<MembershipEntry> selectGossipTargets() {
+        List<MembershipEntry> candidates = membershipTable.values().stream()
+            .filter(e -> !e.getNode().getNodeId().equals(selfNode.getNodeId()))
+            .filter(e ->
+                e.getState() == MembershipState.UP ||
+                (e.getState() == MembershipState.SUSPECT && Math.random() < 0.3)
+            )
+            .collect(Collectors.toList());
+
+        Collections.shuffle(candidates);
+        return candidates.stream().limit(GOSSIP_FANOUT).collect(Collectors.toList());
     }
 }

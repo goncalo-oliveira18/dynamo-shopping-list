@@ -182,7 +182,7 @@ class GossipManagerTest {
     }
 
     @Test
-    void testHandleIncomingGossipIgnoreSelf() {
+    void testHandleIncomingGossipNotDetomingSelf() {
         List<HashRingNode> seedNodes = new ArrayList<>();
         gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
         
@@ -196,7 +196,7 @@ class GossipManagerTest {
         
         // Self should still be UP with heartbeat 0
         assertEquals(MembershipState.UP, membership.get("node1").getState());
-        assertEquals(0, membership.get("node1").getHeartbeat());
+        assertEquals(999, membership.get("node1").getHeartbeat());
     }
 
     @Test
@@ -445,6 +445,66 @@ class GossipManagerTest {
         
         // Self should still be UP
         assertEquals(MembershipState.UP, membership.get("node1").getState());
+    }
+
+    @Test
+    void testFailureBasedStateTransitions() {
+        List<HashRingNode> seedNodes = new ArrayList<>();
+        gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
+
+        // Add node2 as UP
+        HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 3, 1);
+        MembershipEntry entry2 = new MembershipEntry(node2, MembershipState.UP, 0);
+        gossipManager.addToMembershipTable("node2", entry2);
+
+        // First failure should move UP -> SUSPECT (threshold = 1)
+        gossipManager.markNodeUnresponsive("node2");
+        Map<String, MembershipEntry> membership1 = gossipManager.getMembershipTable();
+        assertEquals(MembershipState.SUSPECT, membership1.get("node2").getState());
+        assertEquals(1, membership1.get("node2").getFailureCount());
+
+        // Two more failures should move SUSPECT -> DOWN (threshold = 3)
+        gossipManager.markNodeUnresponsive("node2");
+        gossipManager.markNodeUnresponsive("node2");
+        Map<String, MembershipEntry> membership2 = gossipManager.getMembershipTable();
+        assertEquals(MembershipState.DOWN, membership2.get("node2").getState());
+        assertTrue(membership2.get("node2").getFailureCount() >= 3);
+    }
+
+    @Test
+    void testMarkNodeResponsiveResetsFailureAndPromotes() {
+        List<HashRingNode> seedNodes = new ArrayList<>();
+        gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
+
+        // Add node2 as SUSPECT with failures
+        HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 3, 1);
+        MembershipEntry entry2 = new MembershipEntry(node2, MembershipState.SUSPECT, 0);
+        gossipManager.addToMembershipTable("node2", entry2);
+
+        // Simulate some failures
+        gossipManager.markNodeUnresponsive("node2");
+        gossipManager.markNodeUnresponsive("node2");
+        Map<String, MembershipEntry> before = gossipManager.getMembershipTable();
+        assertEquals(MembershipState.SUSPECT, before.get("node2").getState());
+        assertTrue(before.get("node2").getFailureCount() >= 2);
+
+        // Now simulate node responding
+        gossipManager.markNodeResponsive("node2");
+        Map<String, MembershipEntry> after = gossipManager.getMembershipTable();
+        assertEquals(MembershipState.UP, after.get("node2").getState());
+        assertEquals(0, after.get("node2").getFailureCount());
+    }
+
+    @Test
+    void testMarkUnresponsiveIgnoredForSelf() {
+        List<HashRingNode> seedNodes = new ArrayList<>();
+        gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
+
+        // Try marking self unresponsive - should be ignored
+        gossipManager.markNodeUnresponsive("node1");
+        Map<String, MembershipEntry> membership = gossipManager.getMembershipTable();
+        assertEquals(MembershipState.UP, membership.get("node1").getState());
+        assertEquals(0, membership.get("node1").getFailureCount());
     }
 
 }

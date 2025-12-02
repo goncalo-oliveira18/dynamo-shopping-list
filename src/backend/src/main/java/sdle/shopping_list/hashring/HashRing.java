@@ -39,6 +39,13 @@ public class HashRing {
         return entry.getValue();
     }
 
+    public HashRingNode getNextHashRingNode(HashRingNode node){
+        if (ring.isEmpty()) return null;
+        int hash = hasher.computeHash(node.getNodeId());
+        CircularRingIterator it = new CircularRingIterator(ring, hash);
+        return it.next();
+    }
+
     // New method: get preference list of nodes for a key
     public List<HashRingNode> getPreferenceList(String key) {
         List<HashRingNode> preferenceList = new ArrayList<>();

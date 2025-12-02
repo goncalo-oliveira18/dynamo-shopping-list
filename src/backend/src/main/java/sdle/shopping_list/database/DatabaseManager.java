@@ -21,6 +21,7 @@ import org.rocksdb.RocksIterator;
  */
 public class DatabaseManager {
     private static final String MEMBERSHIP_PREFIX = "__membership__/";
+    private static final String HANDOFF_PREFIX = "__handoff__/"; // Add handoff prefix
     private final RocksDB db;
 
     static {
@@ -84,9 +85,50 @@ public class DatabaseManager {
         db.close();
     }
 
+    // Hinted Handoff Operations
+
     /**
-     * List all application keys (non-membership keys).
-     * Returns a list of all keys that don't start with the membership prefix.
+     * Store a hinted handoff entry for a target node.
+     * Format: __handoff__/targetNodeId:key -> value
+     */
+    public void putHintedHandoff(String targetNodeId, String key, String value) {
+        String handoffKey = HANDOFF_PREFIX + targetNodeId + ":" + key;
+        put(handoffKey, value);
+    }
+
+    /**
+     * Get all hinted handoff entries for a specific target node.
+     * Returns a map of original keys to their values.
+     */
+    public Map<String, String> getHintedHandoffForNode(String targetNodeId) {
+        Map<String, String> result = new HashMap<>();
+        String prefix = HANDOFF_PREFIX + targetNodeId + ":";
+        
+        try (RocksIterator it = db.newIterator()) {
+            for (it.seek(encode(prefix)); it.isValid(); it.next()) {
+                String fullKey = decode(it.key());
+                if (!fullKey.startsWith(prefix)) break;
+                
+                // Extract original key (remove prefix)
+                String originalKey = fullKey.substring(prefix.length());
+                String value = decode(it.value());
+                result.put(originalKey, value);
+            }
+        }
+        
+        return result;
+    }
+
+    /**
+     * Delete a specific hinted handoff entry.
+     */
+    public void deleteHintedHandoff(String targetNodeId, String key) {
+        String handoffKey = HANDOFF_PREFIX + targetNodeId + ":" + key;
+        delete(handoffKey);
+    }
+
+    /**
+     * List all application keys (non-membership, non-handoff keys).
      */
     public List<String> listApplicationKeys() {
         List<String> appKeys = new ArrayList<>();
@@ -94,8 +136,8 @@ public class DatabaseManager {
             it.seekToFirst();
             while (it.isValid()) {
                 String key = decode(it.key());
-                // Only include keys that are NOT membership keys
-                if (!key.startsWith(MEMBERSHIP_PREFIX)) {
+                // Only include keys that are NOT membership or handoff keys
+                if (!key.startsWith(MEMBERSHIP_PREFIX) && !key.startsWith(HANDOFF_PREFIX)) {
                     appKeys.add(key);
                 }
                 it.next();
