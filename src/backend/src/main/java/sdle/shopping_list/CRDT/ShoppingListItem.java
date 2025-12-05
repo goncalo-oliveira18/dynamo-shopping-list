@@ -15,53 +15,52 @@ import java.util.Objects;
  *
  * Each field is itself a CRDT and can be merged independently.
  */
-public class ShoppingListItem implements CRDTSingleMergeable<ShoppingListItem> {
+public class ShoppingListItem implements Mergeable<ShoppingListItem> {
+    @JsonProperty("replicaId")
+    private Integer replicaId;
     @JsonProperty("target")
-    private  PNCounter<Integer> target;
+    private  PNCounter target;
     @JsonProperty("acquired")
-    private  PNCounter<Integer> acquired;
+    private  PNCounter acquired;
     @JsonProperty("checked")
     private final LWWRegister<Boolean> checked;
     @JsonProperty("itemType")
-    private  ItemType itemType;
+    private final LWWRegister<ItemType> itemType;
 
-    public ShoppingListItem(int replicaId, ItemType itemType) {
-        this.target = new PNCounter<>(replicaId);
-        this.acquired = new PNCounter<>(replicaId);
+    public ShoppingListItem(Integer replicaId, ItemType itemType) {
+        this.replicaId = replicaId;
+        this.target = new PNCounter(replicaId);
+        this.acquired = new PNCounter(replicaId);
         this.checked = new LWWRegister<>(false);
-        this.itemType = itemType;
+        this.itemType = new LWWRegister<>(itemType);
     }
 
-    // Copy constructor (useful for merge results)
-    @JsonCreator
-    public ShoppingListItem(@JsonProperty("target") PNCounter<Integer> target,
-                            @JsonProperty("acquired") PNCounter<Integer> acquired,
-                            @JsonProperty("checked") LWWRegister<Boolean> checked,
-                            @JsonProperty("itemType") ItemType itemType) {
-        this.target = target != null ? target : new PNCounter<>(null);
-        this.acquired = acquired != null ? acquired : new PNCounter<>(null);
-        this.checked = checked != null ? checked : new LWWRegister<>(false);
-        this.itemType = itemType;
+    public ShoppingListItem(Integer nodeId) {
+        this.target = new PNCounter(nodeId);
+        this.acquired = new PNCounter(nodeId);
+        this.checked = new LWWRegister<>(false);
+        this.itemType = new LWWRegister<>(ItemType.QUANTITY);
     }
 
-    /** Increase the target quantity */
+    /** Increase the target quantity
     public synchronized void incrementTarget(int amount) {
         target.increment(amount);
     }
+    */
 
     /** Decrease the target quantity */
-    public synchronized void decrementTarget(int amount) {
-        target.decrement(amount);
+    public synchronized void decrementTarget() {
+        target.decrement();
     }
 
     /** Increase the acquired quantity */
     public synchronized void incrementAcquired(int amount) {
-        acquired.increment(amount);
+        acquired.increment();
     }
 
     /** Decrease the acquired quantity */
     public synchronized void decrementAcquired(int amount) {
-        acquired.decrement(amount);
+        acquired.decrement();
     }
 
     /** Mark the item as checked */
@@ -76,19 +75,19 @@ public class ShoppingListItem implements CRDTSingleMergeable<ShoppingListItem> {
 
     /** Merge another ShoppingListItem into this one */
     @Override
-    public synchronized ShoppingListItem merge(ShoppingListItem other) {
+    public synchronized void merge(ShoppingListItem other) {
         this.target.merge(other.target);
         this.acquired.merge(other.acquired);
         this.checked.merge(other.checked);
-        return this;
+        this.itemType.merge(other.itemType);
     }
 
     /** Getters for current values */
-    public PNCounter<Integer> getTarget() {
+    public PNCounter getTarget() {
         return target;
     }
 
-    public PNCounter<Integer> getAcquired() {
+    public PNCounter getAcquired() {
         return acquired;
     }
 
@@ -96,7 +95,7 @@ public class ShoppingListItem implements CRDTSingleMergeable<ShoppingListItem> {
         return checked;
     }
 
-    public ItemType getItemType() {
+    public LWWRegister<ItemType> getItemType() {
         return itemType;
     }
 

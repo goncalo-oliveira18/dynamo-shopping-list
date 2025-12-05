@@ -7,8 +7,10 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import java.time.Instant;
 
 public class LWWRegister<T> {
+
     @JsonProperty("value")
     private T value;
+
     @JsonProperty("timestamp")
     private Instant timestamp;
 

@@ -4,46 +4,165 @@ import org.junit.jupiter.api.Test;
 
 import java.util.Set;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.*;
 
-public class AWSetTest {
+class AWSetTest {
 
     @Test
-    public void testAddWinsSemantics() {
-        // Create two replicas (each with its own replica ID)
-        AWSet<String> awSet1 = new AWSet<>(1);
-        AWSet<String> awSet2 = new AWSet<>(2);
+    void testLocalAdd() {
+        AWSet<String> set = new AWSet<>(1, null, null);
 
-        // Replica 1 adds X and Y
-        awSet1.add("X");
-        awSet1.add("Y");
+        set.add("apple");
 
-        // Replica 2 adds Y and Z
-        awSet2.add("Y");
-        awSet2.add("Z");
+        assertTrue(set.contains("apple"));
+        assertEquals(1, set.getElements().size());
+        assertEquals(1, set.getReplicaId());
+        assertEquals(1, set.getElements().size());
+    }
 
-        // Replica 1 removes X
-        awSet1.remove("X");
+    @Test
+    void testLocalRemove() {
+        AWSet<String> set = new AWSet<>(1, null, null);
 
-        // Replica 2 removes Y (its own version)
-        awSet2.remove("Y");
+        set.add("apple");
+        set.remove("apple");
 
-        // Before merge assertions
-        assertEquals(Set.of("Y"), awSet1.getValues(), "AWSet1 should contain only Y before merge");
-        assertEquals(Set.of("Z"), awSet2.getValues(), "AWSet2 should contain only Z before merge");
+        assertFalse(set.contains("apple"));
+        // Dot remains in causal context, but element removed
+        assertTrue(set.getElements().isEmpty());
+    }
 
-        // Merge sets (simulating synchronization between replicas)
-        awSet1.merge(awSet2);
+    @Test
+    void testRemoveAfterAddObservedRemoveWins() {
+        AWSet<String> s1 = new AWSet<>(1, null, null);
+        AWSet<String> s2 = new AWSet<>(2, null, null);
 
-        // After merge assertions
-        assertEquals(Set.of("Y", "Z"), awSet1.getValues(), "AWSet1 should contain Y and Z after merge");
-        assertEquals(Set.of("Z"), awSet2.getValues(), "AWSet2 should still contain Z after merge");
+        // s1 adds
+        s1.add("apple");
 
-        // Merge back to ensure convergence
-        awSet2.merge(awSet1);
+        // s2 merges => sees add
+        s2.merge(s1);
 
-        // Final convergent state assertions
-        assertEquals(Set.of("Y", "Z"), awSet1.getValues(), "AWSet1 should converge to {Y, Z}");
-        assertEquals(Set.of("Y", "Z"), awSet2.getValues(), "AWSet2 should converge to {Y, Z}");
+        // s2 removes after seeing add
+        s2.remove("apple");
+
+        // Merge back: remove MUST win
+        s1.merge(s2);
+
+        assertFalse(s1.contains("apple"));
+    }
+
+    @Test
+    void testConcurrentAddAndRemove_AddWins() {
+        AWSet<String> s1 = new AWSet<>(1, null, null);
+        AWSet<String> s2 = new AWSet<>(2, null, null);
+
+        // Both replicas start empty, so independent
+
+        s1.add("banana");   // dot (1,1)
+        s2.remove("banana"); // remove without having seen the add
+
+        // Merge: add must win
+        s1.merge(s2);
+
+        assertTrue(s1.contains("banana"));
+    }
+
+    @Test
+    void testConcurrentAddsDifferentDots() {
+        AWSet<String> s1 = new AWSet<>(1, null, null);
+        AWSet<String> s2 = new AWSet<>(2, null, null);
+
+        s1.add("cat"); // (1,1)
+        s2.add("cat"); // (2,1)
+
+        // After merge both dots must remain → element present
+        s1.merge(s2);
+
+        assertTrue(s1.contains("cat"));
+        assertEquals(1, s1.getElements().size());
+    }
+
+    @Test
+    void testMergePreservesElementsUnknownInOtherReplica_f_s_cprime() {
+        AWSet<String> s1 = new AWSet<>(1, null, null);
+        AWSet<String> s2 = new AWSet<>(2, null, null);
+
+        s1.add("x"); // (1,1)
+
+        // s2 does NOT merge before s1 adds → does not know dot(1,1)
+
+        // merge
+        s2.merge(s1);
+
+        // s2 must now contain "x"
+        assertTrue(s2.contains("x"));
+    }
+
+    @Test
+    void testMergePreservesOtherReplicaElementsUnknownHere_f_sprime_c() {
+        AWSet<String> s1 = new AWSet<>(1, null, null);
+        AWSet<String> s2 = new AWSet<>(2, null, null);
+
+        s2.add("y"); // (2,1)
+
+        // s1 does NOT see this dot before merge
+
+        s1.merge(s2);
+
+        assertTrue(s1.contains("y"));
+    }
+
+    @Test
+    void testCausalContextMerged() {
+        AWSet<String> s1 = new AWSet<>(1, null, null);
+        AWSet<String> s2 = new AWSet<>(2, null, null);
+
+        s1.add("apple"); // (1,1)
+        s2.add("banana"); // (2,1)
+
+        s1.merge(s2);
+
+        // causal context must have 2 dots
+        // (1,1) and (2,1)
+        assertEquals(2, s1.getCausalContext().size());
+    }
+
+    @Test
+    void testRemovingOneDotOfMultiDotElementDoesNotRemoveOthers() {
+        AWSet<String> s1 = new AWSet<>(1, null, null);
+        AWSet<String> s2 = new AWSet<>(2, null, null);
+
+        // both add same element but with diff dots
+        s1.add("mango"); // (1,1)
+        s2.add("mango"); // (2,1)
+
+        // merge → element has two dots
+        s1.merge(s2);
+
+        // remove only removes by element, not by dot
+        // AWSet semantics: remove removes ALL element-dot pairs
+        s1.remove("mango");
+
+        assertFalse(s1.contains("mango"));
+    }
+
+    @Test
+    void testMergeWithRemoveAfterObservedAdd_RemoveWins() {
+        AWSet<String> s1 = new AWSet<>(1, null, null);
+        AWSet<String> s2 = new AWSet<>(2, null, null);
+
+        s1.add("zebra");
+
+        // s2 sees add
+        s2.merge(s1);
+
+        // s2 removes
+        s2.remove("zebra");
+
+        // back to s1: since s2 observed the dot, remove wins
+        s1.merge(s2);
+
+        assertFalse(s1.contains("zebra"));
     }
 }

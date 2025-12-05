@@ -4,63 +4,65 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonCreator;
 
-public class PNCounter<T> implements CRDTSingleMergeable<PNCounter<T>> {
+// PNCounter class basically a combination of two G-Counters: one for increments (p) and another for decrements (n).
+// The value of the PNCounter is calculated as the difference between the two G-Counters
+public class PNCounter implements Mergeable<PNCounter> {
 
     @JsonProperty("positiveCounter")
-    private final GCounter<T> positiveCounter;
+    private final GCounter positiveCounter;
     @JsonProperty("negativeCounter")
-    private final GCounter<T> negativeCounter;
+    private final GCounter negativeCounter;
 
     /** Constructor used by Jackson to deserialize a PNCounter from its two GCounters. */
     @JsonCreator
-    public PNCounter(@JsonProperty("positiveCounter") GCounter<T> positiveCounter,
-                     @JsonProperty("negativeCounter") GCounter<T> negativeCounter) {
+    public PNCounter(Integer nodeId){
         // Ensure fields are non-null; if absent, create empty counters with null node id.
-        this.positiveCounter = positiveCounter != null ? positiveCounter : new GCounter<>(null);
-        this.negativeCounter = negativeCounter != null ? negativeCounter : new GCounter<>(null);
+        //constructor code kinda weird but ok xd (i did this to avoid jackson issues)
+        this.positiveCounter = new GCounter(nodeId);
+        this.negativeCounter = new GCounter(nodeId);
     }
 
-    public PNCounter(T nodeId) {
-        this.positiveCounter = new GCounter<T>(nodeId);
-        this.negativeCounter = new GCounter<T>(nodeId);
-    }
 
+    // inci ((p, n)) = (inci (p), n)
     public void increment() {
         positiveCounter.increment();
     }
 
-    public void increment(int amount) {
+    /** Likely not needed and not listed in slides but could be useful
+     * public void increment(int amount) {
         positiveCounter.increment(amount);
-    }
+    }**/
 
+    // deci ((p, n)) = (p, inci (n))
     public void decrement() {
         negativeCounter.increment();
     }
 
+    /** Likely not needed and not listed in slides but could be useful
     public void decrement(int amount) {
         negativeCounter.increment(amount);
-    }
+    }*/
 
 
+    // value((p, n)) = value(p) − value(n)
     @JsonIgnore
     public int getValue() {
         return positiveCounter.getValue() - negativeCounter.getValue();
     }
 
-    public GCounter<T> getNegativeCounter() {
+    public GCounter getNegativeCounter() {
         return negativeCounter;
     }
 
-    public GCounter<T> getPositiveCounter() {
+    public GCounter getPositiveCounter() {
         return positiveCounter;
     }
 
-
+    // merge((p1, n1), (p2, n2)) = (merge(p1, p2), merge(n1, n2))
     @Override
-    public PNCounter<T> merge(PNCounter<T> other) {
+    public void merge(PNCounter other) {
         this.positiveCounter.merge(other.positiveCounter);
         this.negativeCounter.merge(other.negativeCounter);
-        return this;
     }
 
     @Override

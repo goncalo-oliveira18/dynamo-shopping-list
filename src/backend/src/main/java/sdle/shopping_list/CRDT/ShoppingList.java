@@ -5,40 +5,39 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 
-public class ShoppingList implements CRDTSingleMergeable<ShoppingList> {
+public class ShoppingList implements Mergeable<ShoppingList> {
     @JsonProperty("id")
     private String id;
     @JsonProperty("shoppingListItems")
-    private AWMap<String, ShoppingListItem> shoppingListItems;
+    private ShoppingListItemMap<String> shoppingListItems;
     @JsonProperty("deleted")
     private LWWRegister<Boolean> deleted; // to mark the shopping list as deleted
 
     @JsonCreator
     public ShoppingList(@JsonProperty("id") String id,
-                        @JsonProperty("shoppingListItems") AWMap<String, ShoppingListItem> shoppingListItems,
+                        @JsonProperty("shoppingListItems") ShoppingListItemMap<String> shoppingListItems,
                         @JsonProperty("deleted") LWWRegister<Boolean> deleted) {
         this.id = id;
-        this.shoppingListItems = shoppingListItems != null ? shoppingListItems : new AWMap<>(0);
+        this.shoppingListItems = shoppingListItems != null ? shoppingListItems : new ShoppingListItemMap<>(0);
         this.deleted = deleted != null ? deleted : new LWWRegister<>(false);
     }
 
     // convenience ctor for a new list
     public ShoppingList(String id, int localReplicaId) {
         this.id = id;
-        this.shoppingListItems = new AWMap<>(localReplicaId);
+        this.shoppingListItems = new ShoppingListItemMap<>(localReplicaId);
         this.deleted = new LWWRegister<>(false);
     }
 
     public String getId() { return id; }
-    public AWMap<String, ShoppingListItem> getShoppingListItems() { return shoppingListItems; }
+    public ShoppingListItemMap<String> getShoppingListItems() { return shoppingListItems; }
     public LWWRegister<Boolean> getDeleted() { return deleted; }
 
 
     // merge must combine AWMap and LWW register using their merge rules
-    public ShoppingList merge(ShoppingList other) {
+    public void merge(ShoppingList other) {
         this.shoppingListItems.merge(other.shoppingListItems);
         this.deleted.merge(other.deleted);
-        return this;
     }
 
     public String toJson() throws Exception {
