@@ -1,42 +1,167 @@
 package sdle.shopping_list.CRDT;
 
 import org.junit.jupiter.api.Test;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.*;
 
 class PNCounterTest {
 
     @Test
-    void testPNCounterOperations() {
-        // Create two PNCounter instances
-        PNCounter<String> pnCounter1 = new PNCounter<>("Node1");
-        PNCounter<String> pnCounter2 = new PNCounter<>("Node2");
+    void testIncrementDecrement() {
+        PNCounter c = new PNCounter(1);
 
-        // Perform operations on pnCounter1
-        pnCounter1.increment();
-        pnCounter1.increment();
-        pnCounter1.decrement();
+        c.increment();
+        c.increment();
+        c.decrement();
 
-        // Perform operations on pnCounter2
-        pnCounter2.increment();
-        pnCounter2.decrement();
-        pnCounter2.decrement();
+        assertEquals(1, c.getValue(), "2 increments - 1 decrement = 1");
+    }
 
-        // Assert values before merge
-        assertEquals(1, pnCounter1.getValue(), "PNCounter1 value before merge should be 1");
-        assertEquals(-1, pnCounter2.getValue(), "PNCounter2 value before merge should be -1");
+    @Test
+    void testMergeSimple() {
+        PNCounter c1 = new PNCounter(1);
+        PNCounter c2 = new PNCounter(2);
 
-        // Merge counters
-        pnCounter1.merge(pnCounter2);
+        c1.increment(); // p1 = {1→2}
+        c1.increment();
 
-        // Assert values after merge
-        assertEquals(0, pnCounter1.getValue(), "PNCounter1 value after merge should be 0");
-        assertEquals(-1, pnCounter2.getValue(), "PNCounter2 value should remain unchanged");
+        c2.increment(); // p2 = {2→1}
+        c2.decrement(); // n2 = {2→1}
 
-        // Assert internal state
-        assertEquals("PNCounter{positiveCounter=GCounter{counters={Node1=2, Node2=1}}, negativeCounter=GCounter{counters={Node1=1, Node2=2}}, value=0}",
-                pnCounter1.toString(), "PNCounter1 internal state mismatch");
-        assertEquals("PNCounter{positiveCounter=GCounter{counters={Node2=1}}, negativeCounter=GCounter{counters={Node2=2}}, value=-1}",
-                pnCounter2.toString(), "PNCounter2 internal state mismatch");
+        c1.merge(c2);
+
+        // After merge:
+        // p = {1→2, 2→1} → sum = 3
+        // n = {1→0, 2→1} → sum = 1
+        // value = 3 - 1 = 2
+        assertEquals(2, c1.getValue(), "Merged value should be (2+1) - (0+1) = 2");
+
+        // c2 must remain unchanged
+        assertEquals(0, c2.getValue(), "c2 must NOT be modified");
+    }
+
+    @Test
+    void testMergeBothDirections() {
+        PNCounter a = new PNCounter(1);
+        PNCounter b = new PNCounter(2);
+
+        a.increment(); // +1
+        b.decrement(); // -1
+
+        a.merge(b);
+        b.merge(a);
+
+        assertEquals(a.getValue(), b.getValue(), "Merges must converge to same state");
+    }
+
+    @Test
+    void testCommutativity() {
+        PNCounter a = new PNCounter(1);
+        PNCounter b = new PNCounter(2);
+
+        a.increment();
+        b.decrement();
+
+        PNCounter c1 = new PNCounter(3);
+        c1.merge(a);
+        c1.merge(b);
+
+        PNCounter c2 = new PNCounter(4);
+        c2.merge(b);
+        c2.merge(a);
+
+        assertEquals(c1.getValue(), c2.getValue(), "Merge must be commutative");
+    }
+
+    @Test
+    void testAssociativity() {
+        PNCounter a = new PNCounter(1);
+        PNCounter b = new PNCounter(2);
+        PNCounter c = new PNCounter(3);
+
+        a.increment(); // +1
+        b.increment(); // +1
+        c.decrement(); // -1
+
+        PNCounter left = new PNCounter(10);
+        left.merge(a);
+        left.merge(b);
+        left.merge(c);
+
+        PNCounter right = new PNCounter(11);
+        right.merge(b);
+        right.merge(c);
+        right.merge(a);
+
+        assertEquals(left.getValue(), right.getValue(), "Merge must be associative");
+    }
+
+    @Test
+    void testMergeIdempotence() {
+        PNCounter c1 = new PNCounter(1);
+        PNCounter c2 = new PNCounter(2);
+
+        c1.increment();      // p1 = {1→1}
+        c2.increment();      // p2 = {2→1}
+        c2.increment();      // p2 = {2→2}
+
+        c1.merge(c2);
+        int once = c1.getValue();
+
+        c1.merge(c2);
+        int twice = c1.getValue();
+
+        assertEquals(once, twice,
+                "Merging twice should have same effect as merging once (idempotence)");
+    }
+
+    @Test
+    void testMultipleNodesIncrementIndependently() {
+        PNCounter c1 = new PNCounter(1);
+        PNCounter c2 = new PNCounter(2);
+        PNCounter c3 = new PNCounter(3);
+
+        c1.increment();      // +1
+        c2.increment();      // +1
+        c2.increment();      // +2
+        c3.decrement();      // -1
+
+        c1.merge(c2);
+        c1.merge(c3);
+
+        assertEquals(1 + 2 - 1, c1.getValue(),
+                "Merge must correctly accumulate values from multiple replicas");
+    }
+
+    @Test
+    void testNegativeResult() {
+        PNCounter c = new PNCounter(1);
+        c.decrement();
+        c.decrement();
+        c.increment();
+
+        assertEquals(-1, c.getValue(), "2 dec - 1 inc = -1");
+    }
+
+    @Test
+    void testMergeDoesNotModifySource() {
+        PNCounter a = new PNCounter(1);
+        PNCounter b = new PNCounter(2);
+
+        a.increment(); // +1
+        b.increment(); // +1
+        b.increment(); // +2
+
+        int beforeMerge = b.getValue();
+
+        a.merge(b);
+
+        assertEquals(beforeMerge, b.getValue(), "Source counter must not be modified by merge");
+    }
+
+    @Test
+    void testToStringDoesNotCrash() {
+        PNCounter c = new PNCounter(1);
+        c.increment();
+        assertDoesNotThrow(c::toString);
     }
 }

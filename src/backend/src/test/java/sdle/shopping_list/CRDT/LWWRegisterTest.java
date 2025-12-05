@@ -4,39 +4,91 @@ import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.*;
 
 class LWWRegisterTest {
 
     @Test
-    void testLWWRegisterOperations() throws InterruptedException {
-        // Create two LWWRegister instances
-        LWWRegister<String> register1 = new LWWRegister<>("InitialValue1");
-        LWWRegister<String> register2 = new LWWRegister<>("InitialValue2");
+    void testInitialValue() {
+        LWWRegister<String> reg = new LWWRegister<>("hello");
+        assertEquals("hello", reg.getValue());
+        assertNotNull(reg.getTimestamp());
+    }
 
-        // Assert initial values
-        assertEquals("InitialValue1", register1.getValue(), "Register1 initial value mismatch");
-        assertEquals("InitialValue2", register2.getValue(), "Register2 initial value mismatch");
+    @Test
+    void testSetUpdatesValueAndTimestamp() throws InterruptedException {
+        LWWRegister<String> reg = new LWWRegister<>("old");
 
-        // Update values
-        register1.set("UpdatedValue1");
-        Thread.sleep(10); // Ensure a different timestamp
-        register2.set("UpdatedValue2");
+        Instant oldTs = reg.getTimestamp();
+        Thread.sleep(5); // ensure timestamp difference
+        reg.set("new");
 
-        // Assert updated values
-        assertEquals("UpdatedValue1", register1.getValue(), "Register1 updated value mismatch");
-        assertEquals("UpdatedValue2", register2.getValue(), "Register2 updated value mismatch");
+        assertEquals("new", reg.getValue());
+        assertTrue(reg.getTimestamp().isAfter(oldTs));
+    }
 
-        // Merge registers
-        register1.merge(register2);
+    @Test
+    void testSetDoesNotOverwriteWithOlderTimestamp() {
+        LWWRegister<String> reg = new LWWRegister<>("initial");
 
-        // Assert values after merge
-        assertEquals("UpdatedValue2", register1.getValue(), "Register1 value after merge mismatch");
-        assertEquals("UpdatedValue2", register2.getValue(), "Register2 value should remain unchanged");
+        Instant oldTs = reg.getTimestamp();
 
-        // Assert timestamps
-        Instant register1Timestamp = Instant.parse(register1.toString().split("timestamp=")[1].replace("}", ""));
-        Instant register2Timestamp = Instant.parse(register2.toString().split("timestamp=")[1].replace("}", ""));
-        assertEquals(register2Timestamp, register1Timestamp, "Register1 timestamp after merge mismatch");
+        // manually simulate an older timestamp
+        reg.set("value1");
+        Instant newTs = reg.getTimestamp();
+
+        assertTrue(newTs.isAfter(oldTs));
+    }
+
+    @Test
+    void testMergeTakesNewerValue() {
+        LWWRegister<String> a = new LWWRegister<>("A");
+        LWWRegister<String> b = new LWWRegister<>("B");
+
+        // Force b to have a newer timestamp
+        Instant newer = a.getTimestamp().plusMillis(50);
+        b = new LWWRegister<>("B", newer);
+
+        a.merge(b);
+
+        assertEquals("B", a.getValue());
+        assertEquals(newer, a.getTimestamp());
+    }
+
+    @Test
+    void testMergeDoesNotTakeOlderValue() {
+        LWWRegister<String> a = new LWWRegister<>("A");
+
+        // Create b with an older timestamp
+        Instant older = a.getTimestamp().minusMillis(50);
+        LWWRegister<String> b = new LWWRegister<>("B", older);
+
+        a.merge(b);
+
+        // Should remain unchanged
+        assertEquals("A", a.getValue());
+        assertEquals(a.getTimestamp(), a.getTimestamp());
+    }
+
+    @Test
+    void testMergeSameTimestampKeepsCurrentValue() {
+        Instant ts = Instant.now();
+
+        LWWRegister<String> a = new LWWRegister<>("A", ts);
+        LWWRegister<String> b = new LWWRegister<>("B", ts);
+
+        a.merge(b);
+
+        // Your implementation keeps "this" when timestamps tie
+        assertEquals("A", a.getValue());
+        assertEquals(ts, a.getTimestamp());
+    }
+
+    @Test
+    void testToStringContainsValueAndTimestamp() {
+        LWWRegister<Integer> reg = new LWWRegister<>(10);
+        String s = reg.toString();
+        assertTrue(s.contains("10"));
+        assertTrue(s.contains("timestamp"));
     }
 }

@@ -1,5 +1,6 @@
 package sdle.shopping_list.nodes;
 
+import sdle.shopping_list.CRDT.ShoppingList;
 import sdle.shopping_list.database.DatabaseManager;
 import sdle.shopping_list.hashring.HashRing;
 
@@ -22,12 +23,14 @@ public class HashRingNode {
     private final DatabaseManager db;
     private final HashRing clusterRing;
     private final HashRingNodeInfo hashRingNodeInfo;
+    private final Boolean isSeedNode;
 
 
-    public HashRingNode( HashRingNodeInfo hashRingInfo, String dbPath, HashRing clusterRing) {
+    public HashRingNode( HashRingNodeInfo hashRingInfo, String dbPath, HashRing clusterRing, Boolean isSeedNode) {
         this.hashRingNodeInfo = hashRingInfo;
         this.db = new DatabaseManager(dbPath);
         this.clusterRing = clusterRing;
+        this.isSeedNode = isSeedNode;
     }
 
     public HashRingNodeInfo getHashRingNodeInfo() {
@@ -39,103 +42,172 @@ public class HashRingNode {
         HttpServer server = HttpServer.create(new InetSocketAddress(this.getHashRingNodeInfo().getPort()), 0);
         System.out.println("[INFO] Server running at port " + this.getHashRingNodeInfo().getPort());
 
-        server.createContext("/put", this::handlePut);
+        server.createContext("/put", this::handlePutDdebug);
         server.createContext("/replica/put", this::handleReplicaPut);
-        server.createContext("/get", this::handleGet);
+        server.createContext("/get", this::handleGetdebug);
 
         server.setExecutor(null); // default executor
         server.start();
     }
 
+     private void handlePutDdebug(HttpExchange exchange) throws IOException {
+        try {
+            if (!exchange.getRequestMethod().equalsIgnoreCase("PUT")) {
+                exchange.sendResponseHeaders(405, -1);
+                return;
+            }
+
+            String query = exchange.getRequestURI().getQuery();
+            String key = getQueryParam(query, "key");
+
+            if (key == null) {
+                exchange.sendResponseHeaders(400, -1);
+                return;
+            }
+
+            String json = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            System.out.println("Received PUT for key=" + key + " json=" + json);
+            if (json.isEmpty()) {
+                exchange.sendResponseHeaders(400, -1);
+                return;
+            }
+
+            ShoppingList clientList = ShoppingList.fromJson(json);
+            String existingJson = db.get(key);
+            if (existingJson != null) {
+                ShoppingList existingList = ShoppingList.fromJson(existingJson);
+                existingList.merge(clientList);
+                json = existingList.toJson();
+            }else{
+                ShoppingList existingList = new ShoppingList(clientList.getId(),hashRingNodeInfo.getNodeId().hashCode());
+                existingList.merge(clientList);
+                json = existingList.toJson();
+            }
+            db.put(key, json);
+
+            System.out.println("[INFO] Stored key locally: " + key);
+
+            //String finalJson = json;
+            //new Thread(() -> replicatePut(key, json)).start();
+
+            sendResponse(exchange, "Stored key=" + key);
+            
+        } catch (Exception e) {
+            e.printStackTrace();
+            exchange.sendResponseHeaders(500, -1);
+        }
+
+     }
+
     /** Handles client PUT requests */
     private void handlePut(HttpExchange exchange) throws IOException {
-        if (!exchange.getRequestMethod().equalsIgnoreCase("PUT")) {
-            exchange.sendResponseHeaders(405, -1);
-            return;
-        }
-
-        String query = exchange.getRequestURI().getQuery();
-        String key = getQueryParam(query, "key");
-
-        if (key == null) {
-            exchange.sendResponseHeaders(400, -1);
-            return;
-        }
-
-        // Read body first (we may forward it to the coordinator)
-        String json = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
-        if (json.isEmpty()) {
-            exchange.sendResponseHeaders(400, -1);
-            return;
-        }
-
-        HashRingNodeInfo coordinator = clusterRing.getCoordinator(key);
-
-        if (coordinator == null) {
-            exchange.sendResponseHeaders(404, -1);
-            return;
-        }
-
-        if (!coordinator.equals(this.getHashRingNodeInfo())) {
-            // Not the coordinator: forward the PUT to the coordinator node
-            System.out.println("[INFO] Forwarding PUT for key=" + key + " to coordinator=" + coordinator.getNodeId());
-            try {
-                String resp = forwardPutToCoordinator(coordinator, key, json);
-                sendResponse(exchange, resp);
-            } catch (IOException e) {
-                System.err.println("[ERROR] Failed forwarding PUT to coordinator " + coordinator.getNodeId());
-                e.printStackTrace();
-                exchange.sendResponseHeaders(502, -1);
+        try {
+            if (!exchange.getRequestMethod().equalsIgnoreCase("PUT")) {
+                exchange.sendResponseHeaders(405, -1);
+                return;
             }
-            return;
+
+            String query = exchange.getRequestURI().getQuery();
+            String key = getQueryParam(query, "key");
+
+            if (key == null) {
+                exchange.sendResponseHeaders(400, -1);
+                return;
+            }
+
+            String json = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            System.out.println("Received PUT for key=" + key + " json=" + json);
+            if (json.isEmpty()) {
+                exchange.sendResponseHeaders(400, -1);
+                return;
+            }
+
+            List<HashRingNodeInfo> preferenceList = clusterRing.getPreferenceList(key);
+            Boolean belongsToPreferenceList = preferenceList.contains(this.getHashRingNodeInfo());
+
+            if (belongsToPreferenceList) {
+                ShoppingList clientList = ShoppingList.fromJson(json);
+                String existingJson = db.get(key);
+                if (existingJson != null) {
+                    ShoppingList existingList = ShoppingList.fromJson(existingJson);
+                    existingList.merge(clientList);
+                    json = existingList.toJson();
+                }else{
+                    ShoppingList existingList = new ShoppingList(clientList.getId(),hashRingNodeInfo.getNodeId().hashCode());
+                    existingList.merge(clientList);
+                    json = existingList.toJson();
+                }
+                db.put(key, json);
+
+                System.out.println("[INFO] Stored key locally: " + key);
+
+                String finalJson = json;
+                new Thread(() -> replicatePut(key, finalJson)).start();
+
+                sendResponse(exchange, "Stored key=" + key);
+            }
+        } catch (Exception e) {
+            e.printStackTrace();
+            exchange.sendResponseHeaders(500, -1);
         }
-
-        System.out.println("[INFO] PUT received: key=" + key + ", value=" + json);
-
-        // Store locally
-        db.put(key, json);
-        System.out.println("[INFO] Stored key locally: " + key);
-
-        // Replicate asynchronously
-        new Thread(() -> replicatePut(key, json)).start();
-
-        sendResponse(exchange, "Stored key=" + key);
     }
 
-    /** Forwards a client PUT to the coordinator node and returns the coordinator response body */
-    private String forwardPutToCoordinator(HashRingNodeInfo coordinator, String key, String json) throws IOException {
-        String encKey = URLEncoder.encode(key, StandardCharsets.UTF_8.toString());
-        String urlString = "http://" + coordinator.getAddress() + ":" + coordinator.getPort() + "/put?key=" + encKey;
-        URL url = new URL(urlString);
-
-        HttpURLConnection con = (HttpURLConnection) url.openConnection();
-        con.setRequestMethod("PUT");
-        con.setDoOutput(true);
-        con.setRequestProperty("Content-Type", "application/json");
-        con.setConnectTimeout(2000);
-        con.setReadTimeout(2000);
-
-        try (OutputStream os = con.getOutputStream()) {
-            os.write(json.getBytes(StandardCharsets.UTF_8));
-        }
-
-        int responseCode = con.getResponseCode();
-        if (responseCode == 200) {
-            try (var is = con.getInputStream()) {
-                return new String(is.readAllBytes(), StandardCharsets.UTF_8);
-            }
-        } else if (responseCode == 404) {
-            throw new IOException("Coordinator returned 404");
-        } else {
-            throw new IOException("Coordinator responded with status code: " + responseCode);
-        }
-    }
 
     /** Handles internal replication PUT requests
      *  This wont be http request in a real system, but for simplicity we use HTTP here
      * */
     private void handleReplicaPut(HttpExchange exchange) throws IOException {
-        if (!exchange.getRequestMethod().equalsIgnoreCase("PUT")) {
+        try {
+            if (!exchange.getRequestMethod().equalsIgnoreCase("PUT")) {
+                exchange.sendResponseHeaders(405, -1);
+                return;
+            }
+
+            String query = exchange.getRequestURI().getQuery();
+            String key = getQueryParam(query, "key");
+
+            if (key == null) {
+                exchange.sendResponseHeaders(400, -1);
+                return;
+            }
+
+            String json = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            if (json.isEmpty()) {
+                exchange.sendResponseHeaders(400, -1);
+                return;
+            }
+
+            List<HashRingNodeInfo> preferenceList = clusterRing.getPreferenceList(key);
+            Boolean belongsToPreferenceList = preferenceList.contains(this.getHashRingNodeInfo());
+            if (belongsToPreferenceList) {
+                ShoppingList clientList = ShoppingList.fromJson(json);
+                String existingJson = db.get(key);
+                if (existingJson != null) {
+                    ShoppingList existingList = ShoppingList.fromJson(existingJson);
+                    existingList.merge(clientList);
+                    json = existingList.toJson();
+                }else{
+                    ShoppingList existingList = new ShoppingList(clientList.getId(),hashRingNodeInfo.getNodeId().hashCode());
+                    existingList.merge(clientList);
+                    json = existingList.toJson();
+                }
+                db.put(key, json);
+
+                System.out.println("[INFO] Replica PUT stored key=" + key);
+
+                sendResponse(exchange, "Replica stored key=" + key);
+            } else {
+                exchange.sendResponseHeaders(403, -1); // Forbidden, node not responsible
+            }
+        } catch (Exception e) {
+            e.printStackTrace();
+            exchange.sendResponseHeaders(500, -1);
+        }
+    }
+
+
+    private void handleGetdebug(HttpExchange exchange) throws IOException {
+        if (!exchange.getRequestMethod().equalsIgnoreCase("GET")) {
             exchange.sendResponseHeaders(405, -1);
             return;
         }
@@ -148,18 +220,22 @@ public class HashRingNode {
             return;
         }
 
-        String json = new String(exchange.getRequestBody().readAllBytes());
-        if (json.isEmpty()) {
-            exchange.sendResponseHeaders(400, -1);
+
+        String response = "";
+        
+            // I am the coordinator for this key
+        String value = db.get(key);
+        if (value != null) {
+            response = value;
+        } else {
+            exchange.sendResponseHeaders(404, -1);
             return;
         }
+    
 
-        // Replica nodes just store data directly
-        db.put(key, json);
-        System.out.println("[INFO] Replica PUT stored key=" + key);
-
-        sendResponse(exchange, "Replica stored key=" + key);
+        sendResponse(exchange, response);
     }
+
 
     /** Handles GET requests */
     private void handleGet(HttpExchange exchange) throws IOException {
@@ -167,7 +243,6 @@ public class HashRingNode {
             exchange.sendResponseHeaders(405, -1);
             return;
         }
-        System.out.println("OLA");
 
         String query = exchange.getRequestURI().getQuery();
         String key = getQueryParam(query, "key");
@@ -177,10 +252,11 @@ public class HashRingNode {
             return;
         }
 
-        HashRingNodeInfo coordinator = clusterRing.getCoordinator(key);
-        String response;
+        List<HashRingNodeInfo> preferenceList = clusterRing.getPreferenceList(key);
 
-        if (coordinator != null && coordinator.equals(this.getHashRingNodeInfo())) {
+        Boolean belongsToPreferenceList = preferenceList.contains(this.getHashRingNodeInfo());
+        String response = "";
+        if (belongsToPreferenceList) {
             // I am the coordinator for this key
             String value = db.get(key);
             if (value != null) {
@@ -215,6 +291,35 @@ public class HashRingNode {
             }).start();
         }
     }
+
+    private String forwardPutToCoordinator(HashRingNodeInfo coordinator, String key, String json) throws IOException {
+        String encKey = URLEncoder.encode(key, StandardCharsets.UTF_8.toString());
+        String urlString = "http://" + coordinator.getAddress() + ":" + coordinator.getPort() + "/put?key=" + encKey;
+        URL url = new URL(urlString);
+
+        HttpURLConnection con = (HttpURLConnection) url.openConnection();
+        con.setRequestMethod("PUT");
+        con.setDoOutput(true);
+        con.setRequestProperty("Content-Type", "application/json");
+        con.setConnectTimeout(2000);
+        con.setReadTimeout(2000);
+
+        try (OutputStream os = con.getOutputStream()) {
+            os.write(json.getBytes(StandardCharsets.UTF_8));
+        }
+
+        int responseCode = con.getResponseCode();
+        if (responseCode == 200) {
+            try (var is = con.getInputStream()) {
+                return new String(is.readAllBytes(), StandardCharsets.UTF_8);
+            }
+        } else if (responseCode == 404) {
+            throw new IOException("Coordinator returned 404");
+        } else {
+            throw new IOException("Coordinator responded with status code: " + responseCode);
+        }
+    }
+
 
     /** Sends HTTP PUT request to another node’s /replica/put endpoint */
     private void sendHttpReplicaPut(HashRingNodeInfo replica, String key, String json) throws IOException {
