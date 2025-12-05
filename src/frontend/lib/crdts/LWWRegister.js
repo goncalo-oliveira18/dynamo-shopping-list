@@ -6,7 +6,7 @@ export class LWWRegister {
 
     set(newValue) {
         const now = Date.now()
-        if (now > this.timestamp) {
+        if (now >= this.timestamp) {
             this.value = newValue
             this.timestamp = now
         }

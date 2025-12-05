@@ -1,9 +1,10 @@
 import { GCounter } from "./GCounter.js"
 
 export class PNCounter {
-    constructor(nodeId) {
-        this.positiveCounter = new GCounter(nodeId)
-        this.negativeCounter = new GCounter(nodeId)
+    constructor(replicaId) {
+        this.replicaId = replicaId
+        this.positiveCounter = new GCounter(replicaId)
+        this.negativeCounter = new GCounter(replicaId)
     }
 
     increment(amount = 1) {
@@ -35,18 +36,20 @@ export class PNCounter {
 
     toSerializable() {
         return {
+            replicaId: this.replicaId,
             positiveCounter: this.positiveCounter.toSerializable(),
             negativeCounter: this.negativeCounter.toSerializable(),
         }
     }
 
-    static fromSerializable(serialized, nodeId = 0) {
+    static fromSerializable(serialized, replicaId = 0) {
         if (!serialized || typeof serialized !== "object") {
-            return new PNCounter(nodeId)
+            return new PNCounter(replicaId)
         }
-        const counter = new PNCounter(nodeId)
-        counter.positiveCounter = GCounter.fromSerializable(serialized.positiveCounter, nodeId)
-        counter.negativeCounter = GCounter.fromSerializable(serialized.negativeCounter, nodeId)
+        const resolvedReplica = serialized.replicaId ?? replicaId
+        const counter = new PNCounter(resolvedReplica)
+        counter.positiveCounter = GCounter.fromSerializable(serialized.positiveCounter, resolvedReplica)
+        counter.negativeCounter = GCounter.fromSerializable(serialized.negativeCounter, resolvedReplica)
         return counter
     }
 }

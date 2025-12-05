@@ -8,18 +8,31 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 // The value of the PNCounter is calculated as the difference between the two G-Counters
 public class PNCounter implements Mergeable<PNCounter> {
 
+    @JsonProperty("replicaId")
+    private final Integer replicaId;
+
     @JsonProperty("positiveCounter")
     private final GCounter positiveCounter;
+
     @JsonProperty("negativeCounter")
     private final GCounter negativeCounter;
 
     /** Constructor used by Jackson to deserialize a PNCounter from its two GCounters. */
     @JsonCreator
-    public PNCounter(Integer nodeId){
+    public PNCounter(@JsonProperty("replicaId") Integer replicaId,
+                     @JsonProperty("positiveCounter") GCounter positiveCounter,
+                     @JsonProperty("negativeCounter") GCounter negativeCounter){
+        this.replicaId = replicaId != null ? replicaId : 0;
+        this.positiveCounter = positiveCounter != null ? positiveCounter : new GCounter(this.replicaId);
+        this.negativeCounter = negativeCounter != null ? negativeCounter : new GCounter(this.replicaId);
+    }
+
+    public PNCounter(Integer replicaId){
         // Ensure fields are non-null; if absent, create empty counters with null node id.
         //constructor code kinda weird but ok xd (i did this to avoid jackson issues)
-        this.positiveCounter = new GCounter(nodeId);
-        this.negativeCounter = new GCounter(nodeId);
+        this.replicaId = replicaId;
+        this.positiveCounter = new GCounter(replicaId);
+        this.negativeCounter = new GCounter(replicaId);
     }
 
 
@@ -46,7 +59,7 @@ public class PNCounter implements Mergeable<PNCounter> {
 
     // value((p, n)) = value(p) − value(n)
     @JsonIgnore
-    public int getValue() {
+    public Integer getValue() {
         return positiveCounter.getValue() - negativeCounter.getValue();
     }
 
@@ -56,6 +69,10 @@ public class PNCounter implements Mergeable<PNCounter> {
 
     public GCounter getPositiveCounter() {
         return positiveCounter;
+    }
+
+    public Integer getReplicaId() {
+        return replicaId;
     }
 
     // merge((p1, n1), (p2, n2)) = (merge(p1, p2), merge(n1, n2))

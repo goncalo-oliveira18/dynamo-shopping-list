@@ -42,13 +42,62 @@ public class HashRingNode {
         HttpServer server = HttpServer.create(new InetSocketAddress(this.getHashRingNodeInfo().getPort()), 0);
         System.out.println("[INFO] Server running at port " + this.getHashRingNodeInfo().getPort());
 
-        server.createContext("/put", this::handlePut);
+        server.createContext("/put", this::handlePutDdebug);
         server.createContext("/replica/put", this::handleReplicaPut);
-        server.createContext("/get", this::handleGet);
+        server.createContext("/get", this::handleGetdebug);
 
         server.setExecutor(null); // default executor
         server.start();
     }
+
+     private void handlePutDdebug(HttpExchange exchange) throws IOException {
+        try {
+            if (!exchange.getRequestMethod().equalsIgnoreCase("PUT")) {
+                exchange.sendResponseHeaders(405, -1);
+                return;
+            }
+
+            String query = exchange.getRequestURI().getQuery();
+            String key = getQueryParam(query, "key");
+
+            if (key == null) {
+                exchange.sendResponseHeaders(400, -1);
+                return;
+            }
+
+            String json = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            System.out.println("Received PUT for key=" + key + " json=" + json);
+            if (json.isEmpty()) {
+                exchange.sendResponseHeaders(400, -1);
+                return;
+            }
+
+            ShoppingList clientList = ShoppingList.fromJson(json);
+            String existingJson = db.get(key);
+            if (existingJson != null) {
+                ShoppingList existingList = ShoppingList.fromJson(existingJson);
+                existingList.merge(clientList);
+                json = existingList.toJson();
+            }else{
+                ShoppingList existingList = new ShoppingList(clientList.getId(),hashRingNodeInfo.getNodeId().hashCode());
+                existingList.merge(clientList);
+                json = existingList.toJson();
+            }
+            db.put(key, json);
+
+            System.out.println("[INFO] Stored key locally: " + key);
+
+            //String finalJson = json;
+            //new Thread(() -> replicatePut(key, json)).start();
+
+            sendResponse(exchange, "Stored key=" + key);
+            
+        } catch (Exception e) {
+            e.printStackTrace();
+            exchange.sendResponseHeaders(500, -1);
+        }
+
+     }
 
     /** Handles client PUT requests */
     private void handlePut(HttpExchange exchange) throws IOException {
@@ -81,6 +130,10 @@ public class HashRingNode {
                 String existingJson = db.get(key);
                 if (existingJson != null) {
                     ShoppingList existingList = ShoppingList.fromJson(existingJson);
+                    existingList.merge(clientList);
+                    json = existingList.toJson();
+                }else{
+                    ShoppingList existingList = new ShoppingList(clientList.getId(),hashRingNodeInfo.getNodeId().hashCode());
                     existingList.merge(clientList);
                     json = existingList.toJson();
                 }
@@ -133,6 +186,10 @@ public class HashRingNode {
                     ShoppingList existingList = ShoppingList.fromJson(existingJson);
                     existingList.merge(clientList);
                     json = existingList.toJson();
+                }else{
+                    ShoppingList existingList = new ShoppingList(clientList.getId(),hashRingNodeInfo.getNodeId().hashCode());
+                    existingList.merge(clientList);
+                    json = existingList.toJson();
                 }
                 db.put(key, json);
 
@@ -146,6 +203,37 @@ public class HashRingNode {
             e.printStackTrace();
             exchange.sendResponseHeaders(500, -1);
         }
+    }
+
+
+    private void handleGetdebug(HttpExchange exchange) throws IOException {
+        if (!exchange.getRequestMethod().equalsIgnoreCase("GET")) {
+            exchange.sendResponseHeaders(405, -1);
+            return;
+        }
+
+        String query = exchange.getRequestURI().getQuery();
+        String key = getQueryParam(query, "key");
+
+        if (key == null) {
+            exchange.sendResponseHeaders(400, -1);
+            return;
+        }
+
+
+        String response = "";
+        
+            // I am the coordinator for this key
+        String value = db.get(key);
+        if (value != null) {
+            response = value;
+        } else {
+            exchange.sendResponseHeaders(404, -1);
+            return;
+        }
+    
+
+        sendResponse(exchange, response);
     }
 
 

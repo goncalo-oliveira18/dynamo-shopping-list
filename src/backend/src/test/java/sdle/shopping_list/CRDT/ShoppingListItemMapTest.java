@@ -116,9 +116,9 @@ class ShoppingListItemMapTest {
         assertEquals(newKeys, map.getKeys());
 
         ShoppingListItem item = new ShoppingListItem(1, ShoppingListItem.ItemType.CHECKBOX);
-        map.setShoppingListItemalues(Map.of("key", item));
+        map.setShoppingListItemValues(Map.of("key", item));
 
-        Map<String, ShoppingListItem> values = map.getShoppingListItemalues();
+        Map<String, ShoppingListItem> values = map.getShoppingListItemValues();
         assertEquals(1, values.size());
         assertEquals(item, values.get("key"));
     }

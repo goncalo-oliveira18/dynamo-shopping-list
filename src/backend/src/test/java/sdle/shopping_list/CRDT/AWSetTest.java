@@ -42,6 +42,7 @@ class AWSetTest {
 
         // s2 merges => sees add
         s2.merge(s1);
+        assertTrue(s2.contains("apple"));
 
         // s2 removes after seeing add
         s2.remove("apple");
@@ -164,5 +165,34 @@ class AWSetTest {
         s1.merge(s2);
 
         assertFalse(s1.contains("zebra"));
+    }
+
+    @Test
+    void testJoseCustom(){
+        AWSet<String> s1 = new AWSet<>(1, null, null);
+        AWSet<String> s2 = new AWSet<>(2, null, null);
+        s1.add("zebra");
+
+        // s2 sees add
+        s2.merge(s1);
+        s2.merge(s1);
+        s2.merge(s1);
+        s2.merge(s1);
+        s2.merge(s1);
+        s2.merge(s1);
+        s2.merge(s1);
+        s2.merge(s1);
+        s2.merge(s1);
+        s2.merge(s1);
+        s2.merge(s1);
+        s2.merge(s1);
+        s2.merge(s1);
+        s2.merge(s1);s2.merge(s1);
+        s2.merge(s1);
+        s1.merge(s2);
+        s1.merge(s2);
+        s1.merge(s2);
+        s1.merge(s2);
+
     }
 }

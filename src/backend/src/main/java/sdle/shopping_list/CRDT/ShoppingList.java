@@ -8,31 +8,41 @@ import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 public class ShoppingList implements Mergeable<ShoppingList> {
     @JsonProperty("id")
     private String id;
+
     @JsonProperty("shoppingListItems")
     private ShoppingListItemMap<String> shoppingListItems;
+
     @JsonProperty("deleted")
     private LWWRegister<Boolean> deleted; // to mark the shopping list as deleted
+
+    @JsonProperty("replicaId")
+    private Integer replicaId;
+
 
     @JsonCreator
     public ShoppingList(@JsonProperty("id") String id,
                         @JsonProperty("shoppingListItems") ShoppingListItemMap<String> shoppingListItems,
-                        @JsonProperty("deleted") LWWRegister<Boolean> deleted) {
+                        @JsonProperty("deleted") LWWRegister<Boolean> deleted, @JsonProperty("replicaId") Integer replicaId) {
         this.id = id;
-        this.shoppingListItems = shoppingListItems != null ? shoppingListItems : new ShoppingListItemMap<>(0);
-        this.deleted = deleted != null ? deleted : new LWWRegister<>(false);
+        this.shoppingListItems =  shoppingListItems;
+        this.deleted = deleted;
+        this.replicaId = replicaId;
     }
 
     // convenience ctor for a new list
-    public ShoppingList(String id, int localReplicaId) {
+    public ShoppingList(String id, Integer replicaId) {
         this.id = id;
-        this.shoppingListItems = new ShoppingListItemMap<>(localReplicaId);
+        this.shoppingListItems = new ShoppingListItemMap<>(replicaId);
         this.deleted = new LWWRegister<>(false);
+        this.replicaId = replicaId;
     }
 
     public String getId() { return id; }
     public ShoppingListItemMap<String> getShoppingListItems() { return shoppingListItems; }
     public LWWRegister<Boolean> getDeleted() { return deleted; }
-
+    public Integer getReplicaId() {
+        return replicaId;
+    }
 
     // merge must combine AWMap and LWW register using their merge rules
     public void merge(ShoppingList other) {

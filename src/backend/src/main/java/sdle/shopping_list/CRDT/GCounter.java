@@ -12,54 +12,54 @@ import java.util.Map;
 public class GCounter {
 
     // node id is the unique identifier for this replica/node (i in CRDT semantics)
-    @JsonProperty("nodeId")
-    private final Integer nodeId;
+    @JsonProperty("replicaId")
+    private final Integer replicaId;
     @JsonProperty("counters")
     private final Map<Integer, Integer> counters;
 
     /** Constructor used by Jackson for deserialization. */
     @JsonCreator
-    public GCounter(@JsonProperty("nodeId") Integer nodeId,
+    public GCounter(@JsonProperty("replicaId") Integer replicaId,
                     @JsonProperty("counters") Map<Integer, Integer> counters) {
-        this.nodeId = nodeId;
+        this.replicaId = replicaId;
         if (counters != null) {
             this.counters = new HashMap<>(counters);
         } else {
             this.counters = new HashMap<>();
         }
         // ensure an entry for this node exists
-        this.counters.putIfAbsent(nodeId, 0);
+        this.counters.putIfAbsent(replicaId, 0);
     }
 
-    public GCounter(Integer nodeId) {
-        this.nodeId = nodeId;
+    public GCounter(Integer replicaId) {
+        this.replicaId = replicaId;
         this.counters = new HashMap<>();
-        this.counters.put(nodeId, 0);
+        this.counters.put(replicaId, 0);
     }
 
     // increment i = m{i -> m{i} + 1}
     // Basically means increment the counter for this node
     public void increment() {
-        this.counters.put(nodeId, this.counters.get(nodeId) + 1);
+        this.counters.put(replicaId, this.counters.get(replicaId) + 1);
     }
 
     /***
      * Likely not needed and not listed in slides but could be useful
     public void increment(int amount) {
-        this.counters.put(nodeId, this.counters.get(nodeId) + amount);
+        this.counters.put(replicaId, this.counters.get(replicaId) + amount);
     }
      ***/
 
     // value(m) = sum over all  m{j} such that j in dom(m)
     // Basically means sum the counters of all nodes
     @JsonIgnore
-    public int getValue() {
+    public Integer getValue() {
         return this.counters.values().stream().mapToInt(Integer::intValue).sum();
     }
 
-    // Just return nodeId (i in CRDInteger semantics)
-    public Integer getNodeId() {
-        return nodeId;
+    // Just return replicaId (i in CRDInteger semantics)
+    public Integer getReplicaId() {
+        return replicaId;
     }
 
     public Map<Integer, Integer> getCounters() {

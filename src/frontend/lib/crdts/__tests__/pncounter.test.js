@@ -23,15 +23,16 @@ describe("PNCounter", () => {
         expect(pnCounter2.getValue()).toEqual(-1)
 
         expect(pnCounter1.toSerializable()).toEqual({
+            replicaId: "Node1",
             positiveCounter: {
-                nodeId: "Node1",
+                replicaId: "Node1",
                 counters: {
                     Node1: 2,
                     Node2: 1,
                 },
             },
             negativeCounter: {
-                nodeId: "Node1",
+                replicaId: "Node1",
                 counters: {
                     Node1: 1,
                     Node2: 2,

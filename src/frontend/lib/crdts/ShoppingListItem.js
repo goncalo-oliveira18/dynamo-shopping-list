@@ -13,10 +13,11 @@ import { LWWRegister } from "./LWWRegister.js"
  */
 export class ShoppingListItem {
     constructor(replicaId, itemType = ShoppingListItem.ItemType.QUANTITY) {
+        this.replicaId = replicaId
         this.target = new PNCounter(replicaId)
         this.acquired = new PNCounter(replicaId)
         this.checked = new LWWRegister(false)
-        this.itemType = itemType
+        this.itemType = new LWWRegister(itemType)
     }
 
     /** Increase the target quantity */
@@ -55,9 +56,7 @@ export class ShoppingListItem {
         this.target.merge(other.target)
         this.acquired.merge(other.acquired)
         this.checked.merge(other.checked)
-        if (other.itemType) {
-            this.itemType = other.itemType
-        }
+        this.itemType.merge(other.itemType)
         return this
     }
 
@@ -70,8 +69,16 @@ export class ShoppingListItem {
         return this.acquired
     }
 
-    isChecked() {
+    getChecked() {
         return this.checked
+    }
+
+    getItemType() {
+        return this.itemType
+    }
+
+    getReplicaId() {
+        return this.replicaId
     }
 
     getTargetValue() {
@@ -84,6 +91,10 @@ export class ShoppingListItem {
 
     isCheckedValue() {
         return this.checked.getValue()
+    }
+
+    getItemTypeValue() {
+        return this.itemType.getValue()
     }
 
     toString() {
@@ -104,10 +115,11 @@ export class ShoppingListItem {
 
     toSerializable() {
         return {
+            replicaId: this.replicaId,
             target: this.target.toSerializable(),
             acquired: this.acquired.toSerializable(),
             checked: this.checked.toSerializable(),
-            itemType: this.itemType ?? ShoppingListItem.ItemType.QUANTITY,
+            itemType: this.itemType.toSerializable(),
         }
     }
 
@@ -115,10 +127,13 @@ export class ShoppingListItem {
         if (!serialized || typeof serialized !== "object") {
             return new ShoppingListItem(replicaId)
         }
-        const item = new ShoppingListItem(replicaId, serialized.itemType ?? ShoppingListItem.ItemType.QUANTITY)
-        item.target = PNCounter.fromSerializable(serialized.target, replicaId)
-        item.acquired = PNCounter.fromSerializable(serialized.acquired, replicaId)
+        const resolvedReplica = serialized.replicaId ?? replicaId
+        const typeRegister = LWWRegister.fromSerializable(serialized.itemType, ShoppingListItem.ItemType.QUANTITY)
+        const item = new ShoppingListItem(resolvedReplica, typeRegister.getValue())
+        item.target = PNCounter.fromSerializable(serialized.target, resolvedReplica)
+        item.acquired = PNCounter.fromSerializable(serialized.acquired, resolvedReplica)
         item.checked = LWWRegister.fromSerializable(serialized.checked, false)
+        item.itemType = typeRegister
         return item
     }
 }

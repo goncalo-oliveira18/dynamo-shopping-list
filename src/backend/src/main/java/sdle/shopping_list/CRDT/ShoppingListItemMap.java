@@ -1,5 +1,6 @@
 package sdle.shopping_list.CRDT;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -12,18 +13,19 @@ import java.util.Set;
 public class ShoppingListItemMap<K> {
 
      @JsonProperty("replicaId")
-     private int replicaId;
+     private Integer replicaId;
 
      @JsonProperty("keys")
      private AWSet<K> keys;
 
-     @JsonProperty("values")
+    @JsonProperty("values")
+    @JsonAlias("shoppingListItemValues")
      private Map<K, ShoppingListItem> values;
 
      /** Jackson constructor */
      @JsonCreator
      public ShoppingListItemMap(
-             @JsonProperty("replicaId") int replicaId,
+             @JsonProperty("replicaId") Integer replicaId,
              @JsonProperty("keys") AWSet<K> keys,
              @JsonProperty("values") Map<K,ShoppingListItem>  values
      ) {
@@ -32,17 +34,17 @@ public class ShoppingListItemMap<K> {
          this.values = values != null ? new HashMap<>(values) : new HashMap<>();
      }
 
-     public ShoppingListItemMap(int replicaId) {
+     public ShoppingListItemMap(Integer replicaId) {
          this.replicaId = replicaId;
          this.keys = new AWSet<>(replicaId, null, null);
          this.values = new HashMap<>();
      }
 
-     public synchronized int getReplicaId() {
+     public synchronized Integer getReplicaId() {
         return replicaId;
     }
 
-    public synchronized void setReplicaId(int replicaId) {
+    public synchronized void setReplicaId(Integer replicaId) {
         this.replicaId = replicaId;
         this.keys.setReplicaId(replicaId);
     }
@@ -57,14 +59,21 @@ public class ShoppingListItemMap<K> {
         this.keys = keys;
     }
 
-    public synchronized Map<K,ShoppingListItem> getShoppingListItemalues() {
+    public Map<K, ShoppingListItem> getValues() {
+        return values;
+    }
+
+    @JsonProperty("shoppingListItemValues")
+    public synchronized Map<K,ShoppingListItem> getShoppingListItemValues() {
         return new HashMap<>(values);
     }
 
-    public synchronized void setShoppingListItemalues(Map<K, ShoppingListItem> values) {
-        this.values = new HashMap<>(values);
+    @JsonProperty("shoppingListItemValues")
+    public synchronized void setShoppingListItemValues(Map<K, ShoppingListItem> values) {
+        this.values = values != null ? new HashMap<>(values) : new HashMap<>();
     }
 
+    @JsonIgnore
     public synchronized  ShoppingListItem getShoppingListItemValue(K key) {
         return values.get(key);
     }
@@ -100,10 +109,11 @@ public class ShoppingListItemMap<K> {
             K key = remoteEntry.getKey();
             ShoppingListItem remoteValue = remoteEntry.getValue();
 
+            // valores e do hashmap
             if (this.values.containsKey(key)) {
                 this.values.get(key).merge(remoteValue);
             } else if (this.keys.contains(key)) {
-                ShoppingListItem newValue = new ShoppingListItem(this.replicaId);
+                ShoppingListItem newValue = new ShoppingListItem(this.replicaId, remoteValue.getItemType().getValue());
                 newValue.merge(remoteValue);
                 this.values.put(key, newValue);
             }

@@ -1,45 +1,50 @@
 package sdle.shopping_list.CRDT;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
-import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.stream.Collectors;
 
 // AWSet〈E 〉 = P(E × I × N) × P(I × N)
 // You have s that has the set of elements with their dots and the causal context
 // and you have the causal context cc that has the dots that have been added (yes added xd  I was a bit confused myself)
+@JsonIgnoreProperties(ignoreUnknown = true)
 public class AWSet<V> implements Mergeable<AWSet<V>> {
+
+    @JsonProperty("replicaId")
+    private Integer replicaId;
 
     @JsonProperty("set")
     private Set<ElementDotPair<V>> set;
 
     @JsonProperty("causalContext")
-    private Set<Dot<Integer>> causalContext;
-
-    @JsonProperty("nodeId")
-    private int replicaId;
+    private Set<Dot> causalContext;
 
     /** Jackson constructor */
     @JsonCreator
-    public AWSet(@JsonProperty("replicaId") int replicaId,
+    public AWSet(@JsonProperty("replicaId") Integer replicaId,
                  @JsonProperty("set") Set<ElementDotPair<V>> set,
-                 @JsonProperty("causalContext") Set<Dot<Integer>> causalContext) {
+                 @JsonProperty("causalContext") Set<Dot> causalContext) {
         this.replicaId = replicaId;
-        this.set = set != null ? new HashSet<>(set) : new HashSet<>();
-        this.causalContext = causalContext != null ? new HashSet<>(causalContext) : new HashSet<>();
+        this.set = set != null ? new LinkedHashSet<>(set) : new LinkedHashSet<>();
+        this.causalContext = causalContext != null ? new LinkedHashSet<>(causalContext) : new LinkedHashSet<>();
     }
-    public AWSet(@JsonProperty("replicaId") int replicaId
+    public AWSet(@JsonProperty("replicaId") Integer replicaId
 ) {
         this.replicaId = replicaId;
-        this.set = new HashSet<>();
-        this.causalContext = new HashSet<>();
+        this.set = new LinkedHashSet<>();
+        this.causalContext = new LinkedHashSet<>();
     }
 
     // Adds a value to the set, associating it with the current replica's next event counter.
     // maxi (c) = max({n | (i, n) ∈ c} ∪ {0})
-    public int getMaxSeqForReplica(Set<Dot<Integer>> causalContext, Integer replicaId) {
+
+    @JsonIgnore
+    public Integer getMaxSeqForReplica(Set<Dot> causalContext, Integer replicaId) {
         return causalContext.stream()
                 .filter(dot -> dot.getReplicaId().equals(replicaId))
                 .mapToInt(Dot::getSeq)
@@ -51,8 +56,8 @@ public class AWSet<V> implements Mergeable<AWSet<V>> {
     // where nexti (c) = (i, maxi (c) + 1)
     // long story short we add element with dot to the set and we add the dot to the causal context
     public synchronized void add(V value) {
-        int nextSeq = getMaxSeqForReplica(causalContext, replicaId) + 1;
-        Dot<Integer> d = new Dot<>(replicaId, nextSeq);
+        Integer nextSeq = getMaxSeqForReplica(causalContext, replicaId) + 1;
+        Dot d = new Dot(replicaId, nextSeq);
         ElementDotPair<V> newElement = new ElementDotPair<>(value, d);
         set.add(newElement);
         causalContext.add(d);
@@ -61,15 +66,29 @@ public class AWSet<V> implements Mergeable<AWSet<V>> {
     // rmvi (e, (s, c)) = (s \ {(e, d) | (e, d) ∈ s}, c)
     // Basically we remove element from the set regardless of its dot and keep the causal context unchanged
     public synchronized void remove(V value) {
-        set.removeIf(elementDotPair -> elementDotPair.getElement().equals(value));
+        if (value == null) {
+            return;
+        }
+        Set<ElementDotPair<V>> remaining = new LinkedHashSet<>();
+        for (ElementDotPair<V> pair : this.set) {
+            if (value.equals(pair.getElement())) {
+                causalContext.add(pair.getDot());
+            } else {
+                remaining.add(pair);
+            }
+        }
+        this.set = remaining;
     }
 
     // elements((s, c)) = {e | (e, d) ∈ s}
+ 
     public synchronized Set<V> getElements() {
         return set.stream()
                 .map(ElementDotPair::getElement)
-                .collect(Collectors.toSet());
+                .collect(Collectors.toCollection(LinkedHashSet::new));
     }
+
+
 
     // contains(e, (s, c)) = e ∈ elements((s, c))
     public Boolean contains (V value) {
@@ -87,8 +106,9 @@ public class AWSet<V> implements Mergeable<AWSet<V>> {
 
     public synchronized void merge(AWSet<V> other) {
         Set<ElementDotPair<V>> otherSet = other.set;
-        Set<Dot<Integer>> otherCausalContext = other.causalContext;
-        Set<ElementDotPair<V>> mergedSet = new HashSet<>();
+        Set<Dot> otherCausalContext = other.causalContext;
+        Set<ElementDotPair<V>> mergedSet = new LinkedHashSet<>();
+      
 
         // Add elements present in both sets.
         for (ElementDotPair<V> e : this.set) {
@@ -112,22 +132,24 @@ public class AWSet<V> implements Mergeable<AWSet<V>> {
                 mergedSet.add(e);
             }
         }
+
         this.set = mergedSet;
+        System.out.println("merged set: " + this.set.size());
         // Merge causal contexts.
         this.causalContext.addAll(otherCausalContext);
 
     }
 
     // Returns the replica ID of this set.
-    public synchronized int getReplicaId() {
+    public synchronized Integer getReplicaId() {
         return replicaId;
     }
 
-    public synchronized void setReplicaId(int replicaId) {
+    public synchronized void setReplicaId(Integer replicaId) {
         this.replicaId = replicaId;
     }
 
-    public Set<Dot<Integer>> getCausalContext() {
+    public Set<Dot> getCausalContext() {
         return causalContext;
     }
 

@@ -19,7 +19,7 @@ describe("GCounter", () => {
         expect(counter2.getValue()).toEqual(1)
 
         expect(counter1.toSerializable()).toEqual({
-            nodeId: "Node1",
+            replicaId: "Node1",
             counters: {
                 Node1: 2,
                 Node2: 1,

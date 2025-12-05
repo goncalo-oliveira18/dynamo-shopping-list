@@ -16,13 +16,6 @@ import java.util.Objects;
  * Each field is itself a CRDT and can be merged independently.
  */
 public class ShoppingListItem implements Mergeable<ShoppingListItem> {
-    public LWWRegister<Boolean> getChecked() {
-        return checked;
-    }
-
-    public Integer getReplicaId() {
-        return replicaId;
-    }
 
     @JsonProperty("replicaId")
     private Integer replicaId;
@@ -34,6 +27,16 @@ public class ShoppingListItem implements Mergeable<ShoppingListItem> {
     private final LWWRegister<Boolean> checked;
     @JsonProperty("itemType")
     private final LWWRegister<ItemType> itemType;
+
+    @JsonCreator
+    public ShoppingListItem(@JsonProperty("replicaId") Integer replicaId, @JsonProperty("target") PNCounter target, @JsonProperty("acquired")  PNCounter acquired, @JsonProperty("checked") LWWRegister<Boolean> checked, @JsonProperty("itemType") LWWRegister<ItemType> itemType) {
+        this.replicaId = replicaId;
+        this.target = target;
+        this.acquired = acquired;
+        this.checked = checked;
+        this.itemType = itemType;
+    }
+
 
     public ShoppingListItem(Integer replicaId, ItemType itemType) {
         this.replicaId = replicaId;
@@ -60,16 +63,6 @@ public class ShoppingListItem implements Mergeable<ShoppingListItem> {
     /** Decrease the target quantity */
     public synchronized void decrementTarget() {
         target.decrement();
-    }
-
-    /** Increase the acquired quantity */
-    public synchronized void incrementAcquired(int amount) {
-        acquired.increment();
-    }
-
-    /** Decrease the acquired quantity */
-    public synchronized void decrementAcquired(int amount) {
-        acquired.decrement();
     }
 
     /** Mark the item as checked */
@@ -106,6 +99,14 @@ public class ShoppingListItem implements Mergeable<ShoppingListItem> {
 
     public LWWRegister<ItemType> getItemType() {
         return itemType;
+    }
+
+    public LWWRegister<Boolean> getChecked() {
+        return checked;
+    }
+
+    public Integer getReplicaId() {
+        return replicaId;
     }
 
     @Override

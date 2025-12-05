@@ -1,15 +1,16 @@
 export class GCounter {
-    constructor(nodeId, counters = null) {
-        this.nodeId = nodeId
+    constructor(replicaId, counters = null) {
+        this.replicaId = replicaId
         this.counters = counters instanceof Map ? new Map(counters) : new Map()
-        if (!this.counters.has(nodeId)) {
-            this.counters.set(nodeId, 0)
+        if (!this.counters.has(replicaId)) {
+            this.counters.set(replicaId, 0)
         }
     }
 
     increment(amount = 1) {
-        const current = this.counters.get(this.nodeId) ?? 0
-        this.counters.set(this.nodeId, current + amount)
+        const steps = Number.isInteger(amount) && amount > 0 ? amount : 1
+        const current = this.counters.get(this.replicaId) ?? 0
+        this.counters.set(this.replicaId, current + steps)
     }
 
     getValue() {
@@ -25,10 +26,14 @@ export class GCounter {
         return this
     }
 
+    getReplicaId() {
+        return this.replicaId
+    }
+
     toString() {
         return "GCounter{" +
                 "counters=" + this.counters +
-                '}';
+                '}'
     }
 
     toSerializable() {
@@ -37,25 +42,25 @@ export class GCounter {
             counters[key] = value
         })
         return {
-            nodeId: this.nodeId,
+            replicaId: this.replicaId,
             counters,
         }
     }
 
-    static fromSerializable(serialized, defaultNodeId ) {
+    static fromSerializable(serialized, defaultReplicaId) {
         if (!serialized || typeof serialized !== "object") {
-            return new GCounter(defaultNodeId)
+            return new GCounter(defaultReplicaId)
         }
-        const resolvedNodeId = defaultNodeId ?? serialized.nodeId ?? 0
-        const counter = new GCounter(resolvedNodeId)
+        const resolvedReplicaId = defaultReplicaId ?? serialized.replicaId ?? 0
+        const counter = new GCounter(resolvedReplicaId)
         counter.counters = new Map()
         const source = serialized.counters ?? {}
         Object.entries(source).forEach(([key, value]) => {
             const parsedKey = Number.isNaN(Number(key)) ? key : Number(key)
             counter.counters.set(parsedKey, value)
         })
-        if (!counter.counters.has(resolvedNodeId)) {
-            counter.counters.set(resolvedNodeId, counter.counters.get(resolvedNodeId) ?? 0)
+        if (!counter.counters.has(resolvedReplicaId)) {
+            counter.counters.set(resolvedReplicaId, counter.counters.get(resolvedReplicaId) ?? 0)
         }
         return counter
     }

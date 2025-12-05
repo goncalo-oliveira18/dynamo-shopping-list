@@ -47,7 +47,7 @@ export default function ShoppingListPage() {
   const mutateItem = useCallback(
     (id: string, mutator: (item: ShoppingListItem) => void) => {
       updateList((draft) => {
-        const item = draft.getShoppingListItems().getAll().get(id)
+        const item = draft.getShoppingListItems().get(id)
         if (!item) return
         mutator(item)
       })
@@ -165,7 +165,7 @@ export default function ShoppingListPage() {
             ) : (
               <ul className="space-y-2">
                 {items.map(([id, item]) => {
-                  const isCheckbox = item.itemType === ShoppingListItem.ItemType.CHECKBOX
+                  const isCheckbox = item.getItemTypeValue() === ShoppingListItem.ItemType.CHECKBOX
                   const acquired = item.getAcquiredValue()
                   const target = item.getTargetValue()
                   const checked = item.isCheckedValue()

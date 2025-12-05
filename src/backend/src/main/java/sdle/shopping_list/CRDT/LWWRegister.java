@@ -1,6 +1,5 @@
 package sdle.shopping_list.CRDT;
 
-import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonCreator;
 
@@ -35,7 +34,6 @@ public class LWWRegister<T> {
         }
     }
 
-    @JsonIgnore
     public synchronized T getValue() {
         return this.value;
     }

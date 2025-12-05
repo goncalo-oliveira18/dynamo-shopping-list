@@ -1,57 +1,56 @@
 import { Dot } from "./Dot.js"
-import { DotValue } from "./DotValue.js"
+import { ElementDotPair } from "./ElementDotPair.js"
+
+const hasDot = (context, dot) => {
+    for (const existing of context) {
+        if (existing?.equals(dot)) return true
+    }
+    return false
+}
+
+const addDotIfMissing = (context, dot) => {
+    if (!dot) return
+    if (!hasDot(context, dot)) {
+        context.add(dot)
+    }
+}
+
+const dotKey = dot => dot?.toKey?.() ?? undefined
 
 export class AWSet {
-    constructor(replicaId, elements = null, dot = null) {
+    constructor(replicaId, set = null, causalContext = null) {
         this.replicaId = replicaId
-        this.elements = elements instanceof Set ? new Set(elements) : new Set()
-        this.dot = dot instanceof Dot ? dot : new Dot()
+        this.set = set instanceof Map ? new Map(set) : new Map()
+        this.causalContext = new Set()
+       
     }
 
     add(value) {
-        const counter = this.dot.increment(this.replicaId)
-        this.elements.add(new DotValue(this.replicaId, counter, value))
+        const dot = Dot.next(this.replicaId, this.causalContext)
+        const pair = new ElementDotPair(value, dot)
+        this.set.set(dotKey(dot), pair)
+        addDotIfMissing(this.causalContext, dot)
     }
 
     remove(value) {
-        this.elements = new Set([...this.elements].filter(e => e.value !== value))
-    }
-
-    getValues() {
-        return new Set([...this.elements].map(e => e.value))
+        if (value === undefined) return
+        const nextSet = new Map()
+        for (const [key, pair] of this.set.entries()) {
+            if (pair.element === value) {
+                addDotIfMissing(this.causalContext, pair.dot)
+                continue
+            }
+            nextSet.set(key, pair)
+        }
+        this.set = nextSet
     }
 
     getElements() {
-        return new Set(this.elements)
+        return new Set([...this.set.values()].map(pair => pair.element))
     }
 
-    merge(other) {
-        if (!(other instanceof AWSet)) return this
-        const merged = new Set(this.elements)
-
-        other.elements.forEach(e => {
-            if (!this.dot.hasSeen(e.id, e.event)) {
-                merged.add(e)
-            }
-        })
-
-        this.elements.forEach(e => {
-            if (!other.dot.hasSeen(e.id, e.event)) {
-                merged.add(e)
-            }
-        })
-
-        this.elements = merged
-        this.dot.merge(other.dot)
-        return this
-    }
-
-    getDot() {
-        return this.dot
-    }
-
-    getVersionVector() {
-        return this.getDot()
+    contains(value) {
+        return [...this.set.values()].some(pair => pair.element === value)
     }
 
     getReplicaId() {
@@ -62,19 +61,57 @@ export class AWSet {
         this.replicaId = replicaId
     }
 
+    getCausalContext() {
+        return new Set(this.causalContext)
+    }
+
+    getRawPairs() {
+        return new Set(this.set.values())
+    }
+
+    merge(other) {
+        if (!(other instanceof AWSet)) return this
+        const mergedSet = new Map()
+
+        for (const [key, pair] of this.set.entries()) {
+            if (other.set.has(key)) {
+                mergedSet.set(key, pair)
+            }
+        }
+
+        for (const pair of this.set.values()) {
+            if (!hasDot(other.causalContext, pair.dot)) {
+                mergedSet.set(dotKey(pair.dot), pair)
+            }
+        }
+
+        for (const pair of other.set.values()) {
+            if (!hasDot(this.causalContext, pair.dot)) {
+                mergedSet.set(dotKey(pair.dot), pair)
+            }
+        }
+
+        this.set = mergedSet
+        for (const dot of other.causalContext) {
+            addDotIfMissing(this.causalContext, dot)
+        }
+        return this
+    }
+
     toString() {
         return "AWSet{" +
                 "replicaId=" + this.replicaId +
-                ", elements=" + JSON.stringify([...this.getValues()]) +
-                ", versionVector=" + this.dot +
+                ", elements=" + JSON.stringify([...this.getElements()]) +
+                ", causalContext=" + JSON.stringify([...this.causalContext].map(dot => dot.toSerializable())) +
                 '}'
     }
 
     toSerializable(valueSerializer = value => value) {
         return {
             replicaId: this.replicaId,
-            elements: [...this.elements].map(element => element.toSerializable(valueSerializer)),
-            dot: this.dot.toSerializable(),
+            set: [...this.set.values()].map(pair => pair.toSerializable(valueSerializer)),
+            causalContext: [...this.causalContext].map(dot => dot.toSerializable()),
+            elements: [...this.getElements()],
         }
     }
 
@@ -84,15 +121,20 @@ export class AWSet {
         }
         const resolvedReplicaId = replicaId ?? serialized.replicaId ?? 0
         const set = new AWSet(resolvedReplicaId)
-        set.elements = new Set()
-        const entries = Array.isArray(serialized.elements) ? serialized.elements : []
+        const entries = Array.isArray(serialized.set) ? serialized.set : []
+        set.set = new Map()
         entries.forEach(entry => {
-            const dotValue = DotValue.fromSerializable(entry, valueDeserializer)
-            if (dotValue) {
-                set.elements.add(dotValue)
+            const pair = ElementDotPair.fromSerializable(entry, valueDeserializer)
+            if (pair) {
+                set.set.set(dotKey(pair.dot), pair)
             }
         })
-        set.dot = Dot.fromSerializable(serialized.dot)
+        const dots = Array.isArray(serialized.causalContext) ? serialized.causalContext : []
+        set.causalContext = new Set()
+        dots.forEach(payload => {
+            const dot = Dot.fromSerializable(payload)
+            addDotIfMissing(set.causalContext, dot)
+        })
         return set
     }
 }
