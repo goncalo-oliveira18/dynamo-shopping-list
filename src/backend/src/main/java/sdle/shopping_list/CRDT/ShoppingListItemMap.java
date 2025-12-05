@@ -65,7 +65,7 @@ public class ShoppingListItemMap<K> {
         this.values = new HashMap<>(values);
     }
 
-    public synchronized  ShoppingListItem getShoppingListItemalue(K key) {
+    public synchronized  ShoppingListItem getShoppingListItemValue(K key) {
         return values.get(key);
     }
 

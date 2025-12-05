@@ -16,7 +16,7 @@ class ShoppingListItemMapTest {
         map.add("apple", item);
 
         assertTrue(map.getKeys().contains("apple"));
-        assertEquals(item, map.getShoppingListItemalue("apple"));
+        assertEquals(item, map.getShoppingListItemValue("apple"));
     }
 
     @Test
@@ -28,7 +28,7 @@ class ShoppingListItemMapTest {
         map.remove("apple");
 
         assertFalse(map.getKeys().contains("apple"));
-        assertNull(map.getShoppingListItemalue("apple"));
+        assertNull(map.getShoppingListItemValue("apple"));
     }
 
     @Test
@@ -57,8 +57,8 @@ class ShoppingListItemMapTest {
 
         assertTrue(map1.getKeys().contains("apple"));
         assertTrue(map1.getKeys().contains("banana"));
-        assertEquals(1, map1.getShoppingListItemalue("apple").getTarget().getValue());
-        assertEquals(2, map1.getShoppingListItemalue("banana").getTarget().getValue());
+        assertEquals(1, map1.getShoppingListItemValue("apple").getTarget().getValue());
+        assertEquals(2, map1.getShoppingListItemValue("banana").getTarget().getValue());
     }
 
     @Test
@@ -79,7 +79,7 @@ class ShoppingListItemMapTest {
         map1.merge(map2);
 
         // After merge, target should reflect merged PNCounters (max per replica)
-        int mergedValue = map1.getShoppingListItemalue("apple").getTarget().getValue();
+        int mergedValue = map1.getShoppingListItemValue("apple").getTarget().getValue();
         assertTrue(mergedValue >= 2, "Merged value should be at least 2");
     }
 
@@ -103,7 +103,7 @@ class ShoppingListItemMapTest {
 
         // Now removal is known on both sides, so apple should be removed
         assertFalse(map1.getKeys().contains("apple"));
-        assertNull(map1.getShoppingListItemalue("apple"));
+        assertNull(map1.getShoppingListItemValue("apple"));
     }
 
 
@@ -139,5 +139,15 @@ class ShoppingListItemMapTest {
         String str = map.toString();
         assertNotNull(str);
         assertTrue(str.contains("replicaId"));
+    }
+
+    @Test
+    void testCustomJose() {
+        ShoppingListItemMap<String> map = new ShoppingListItemMap<>(1);
+        ShoppingListItemMap<String> map2 = new ShoppingListItemMap<>(2);
+        ShoppingListItem  item = new ShoppingListItem(2, ShoppingListItem.ItemType.QUANTITY);
+        map2.add("apple", item);
+        map.merge(map2);
+        assertTrue( map.getShoppingListItemValue("apple").getReplicaId() == 1);
     }
 }

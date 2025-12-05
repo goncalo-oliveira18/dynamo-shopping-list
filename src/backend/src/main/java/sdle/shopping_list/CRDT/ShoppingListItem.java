@@ -16,6 +16,14 @@ import java.util.Objects;
  * Each field is itself a CRDT and can be merged independently.
  */
 public class ShoppingListItem implements Mergeable<ShoppingListItem> {
+    public LWWRegister<Boolean> getChecked() {
+        return checked;
+    }
+
+    public Integer getReplicaId() {
+        return replicaId;
+    }
+
     @JsonProperty("replicaId")
     private Integer replicaId;
     @JsonProperty("target")
@@ -35,9 +43,10 @@ public class ShoppingListItem implements Mergeable<ShoppingListItem> {
         this.itemType = new LWWRegister<>(itemType);
     }
 
-    public ShoppingListItem(Integer nodeId) {
-        this.target = new PNCounter(nodeId);
-        this.acquired = new PNCounter(nodeId);
+    public ShoppingListItem(Integer replicaId) {
+        this.replicaId = replicaId;
+        this.target = new PNCounter(replicaId);
+        this.acquired = new PNCounter(replicaId);
         this.checked = new LWWRegister<>(false);
         this.itemType = new LWWRegister<>(ItemType.QUANTITY);
     }
