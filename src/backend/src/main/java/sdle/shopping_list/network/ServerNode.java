@@ -44,6 +44,8 @@ public class ServerNode {
         // HTTP endpoints for client requests\
         server.createContext("/put", this::handlePut);
         server.createContext("/get", this::handleGet);
+        // Debug endpoint: returns key hash, coordinator and replication list and performs GET
+        server.createContext("/debug/getinfo", this::handleDebugGet);
 
         new Thread(server::start).start();
 
@@ -187,10 +189,10 @@ public class ServerNode {
 
             boolean isUp = upNodes.stream()
                 .anyMatch(n -> n.getNodeId().equals(replica.getNodeId()));
-            // TODO If replica is SUSPECT use hinted handoff
             if (!isUp) {
                 HashRingNode surrogate = findSurrogateNode(replica);
                 if (surrogate != null) {
+                    System.out.println("[HANDOFF] Replica " + replica.getNodeId() + " is DOWN. Using surrogate " + surrogate.getNodeId());
                     zmqManager.submitCommand(new HintedHandoffCommand(surrogate.getNodeId(), replica.getNodeId(), key, json));
                 }
                 continue;
@@ -199,7 +201,8 @@ public class ServerNode {
             CompletableFuture<String> future = zmqManager.sendPutReplica(replica.getNodeId(), key, json);
             futures.add(future);
         }
-        
+        // If any of the replicas fail, we log an error after timeout
+        // (HintedHandoffCommands are fire-and-forget, so we don't track their completion here)
         CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new))
             .orTimeout(2, TimeUnit.SECONDS)
             .exceptionally(ex -> {
@@ -258,6 +261,109 @@ public class ServerNode {
     public HashRingNode getNodeInfo() {
         return nodeInfo;
     }
+
+
+    /** Debug handler: returns key hash, coordinator, replication list and performs GET */
+    private void handleDebugGet(HttpExchange exchange) throws IOException {
+        if (!exchange.getRequestMethod().equalsIgnoreCase("GET")) {
+            exchange.sendResponseHeaders(405, -1);
+            return;
+        }
+
+        String query = exchange.getRequestURI().getQuery();
+        String key = getQueryParam(query, "key");
+        if (key == null) {
+            exchange.sendResponseHeaders(400, -1);
+            return;
+        }
+        
+        // Get coordinator and replica list
+        HashRingNode coordinator = clusterRing.getCoordinator(key);
+        List<HashRingNode> replicas = clusterRing.getPreferenceList(key);
+
+        // Determine if this node is part of the preference list (a replica)
+        boolean iAmInPreferenceList = replicas.stream()
+            .anyMatch(r -> r.getNodeId().equals(nodeInfo.getNodeId()));
+
+        // Try to obtain the value:
+        // - If this node is in the preference list: read locally (do NOT redirect to coordinator)
+        // - Otherwise: perform the existing behavior and forward to coordinator (if present & up)
+        String value = null;
+        if (iAmInPreferenceList) {
+            value = db.get(key);
+            // Note: per requirement, do NOT forward to coordinator even if local value is null.
+        } else {
+            // Node is not in preference list -> forward to coordinator (if available)
+            if (coordinator == null) {
+                exchange.sendResponseHeaders(404, -1);
+                return;
+            }
+            List<HashRingNode> upNodes = gossipManager.getUpNodes();
+            boolean coordinatorIsUp = upNodes.stream()
+                .anyMatch(n -> n.getNodeId().equals(coordinator.getNodeId()));
+            if (!coordinatorIsUp) {
+                exchange.sendResponseHeaders(503, -1);
+                return;
+            }
+            try {
+                ForwardGetCommand cmd = new ForwardGetCommand(coordinator.getNodeId(), key);
+                zmqManager.submitCommand(cmd);
+                value = cmd.getFuture().get(5, TimeUnit.SECONDS);
+            } catch (Exception e) {
+                System.err.println("[ERROR] Failed forwarding GET (debug): " + e.getMessage());
+                exchange.sendResponseHeaders(502, -1);
+                return;
+            }
+        }
+
+        // Build a pretty JSON response; exclude coordinator from replicas to avoid duplication
+        String indent = "  ";
+        StringBuilder sb = new StringBuilder();
+        sb.append("{\n");
+        sb.append(indent).append("\"key\": \"").append(escapeJson(key)).append("\",\n");
+
+        sb.append(indent).append("\"coordinator\": ");
+        if (coordinator != null) {
+            sb.append("{\n");
+            sb.append(indent).append(indent).append("\"id\": \"").append(escapeJson(coordinator.getNodeId())).append("\",\n");
+            sb.append(indent).append(indent).append("\"host\": \"").append(escapeJson(coordinator.getNodeAddress())).append("\",\n");
+            sb.append(indent).append(indent).append("\"port\": ").append(coordinator.getNodePort()).append("\n");
+            sb.append(indent).append("},\n");
+        } else {
+            sb.append("null,\n");
+        }
+
+        sb.append(indent).append("\"replicas\": [\n");
+        // Only include replicas that are NOT the coordinator
+        boolean first = true;
+        for (HashRingNode r : replicas) {
+            if (coordinator != null && r.getNodeId().equals(coordinator.getNodeId())) continue;
+            if (!first) sb.append(",\n");
+            sb.append(indent).append(indent).append("{\n");
+            sb.append(indent).append(indent).append(indent).append("\"id\": \"").append(escapeJson(r.getNodeId())).append("\",\n");
+            sb.append(indent).append(indent).append(indent).append("\"host\": \"").append(escapeJson(r.getNodeAddress())).append("\",\n");
+            sb.append(indent).append(indent).append(indent).append("\"port\": ").append(r.getNodePort()).append("\n");
+            sb.append(indent).append(indent).append("}");
+            first = false;
+        }
+        sb.append("\n").append(indent).append("],\n");
+
+        sb.append(indent).append("\"value\": ");
+        if (value != null) {
+            String escapedValue = escapeJson(value);
+            sb.append("\"").append(escapedValue).append("\"");
+        } else {
+            sb.append("null");
+        }
+        sb.append("\n}");
+
+        sendResponse(exchange, sb.toString());
+    }
+
+    // Small helper to escape quotes and backslashes for rudimentary JSON safety
+    private String escapeJson(String s) {
+        return s == null ? "" : s.replace("\\", "\\\\").replace("\"", "\\\"");
+    }
 }
 
 class HintedHandoffCommand extends Command {
@@ -311,3 +417,6 @@ class ForwardGetCommand extends Command {
         zmqManager.sendForwardGet(targetNodeId, key, future);
     }
 }
+
+
+

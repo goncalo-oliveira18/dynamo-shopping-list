@@ -88,7 +88,7 @@ public class ZeroMQManager {
             
             if (System.currentTimeMillis() - lastGossipTime >= GOSSIP_INTERVAL_MS) {
                 performGossipRound();
-                System.out.println("[ZMQ] Performed gossip round");
+                //System.out.println("[ZMQ] Performed gossip round");
                 lastGossipTime = System.currentTimeMillis();
             }
         }
@@ -174,11 +174,14 @@ public class ZeroMQManager {
     private void handlePutReplica(String senderId, ZMsg msg) {
         String key = msg.popString();
         String value = msg.popString();
-        
+        // Extract requestId (the sendeer sends the request as [key, value, requestId])
+        String requestId = msg.popString();
+
         db.put(key, value);
         System.out.println("[ZMQ] Replica PUT stored key=" + key);
-        
-        sendMessage(senderId, "PUT_REPLICA_ACK", key);
+        // Send ACK with requestId
+        sendMessage(senderId, "PUT_REPLICA_ACK", requestId);
+        System.out.println("[ZMQ] Sent PUT_REPLICA_ACK for requestId=" + requestId);
     }
     
     private void handlePutReplicaAck(String senderId, ZMsg msg) {
@@ -186,6 +189,7 @@ public class ZeroMQManager {
         PendingRequest req = pendingRequests.get(requestId);
         if (req != null) {
             req.addAck();
+            System.out.println("[ZMQ] Updated pending request for requestId=" + requestId);
         }
     }
     
@@ -232,37 +236,18 @@ public class ZeroMQManager {
         }
     }
     
-    private void handleGetRequest(String senderId, ZMsg msg) {
-        String key = msg.popString();
-        String value = db.get(key);
-        
-        sendMessage(senderId, "GET_RESPONSE", key, value != null ? value : "");
-    }
-    
-    private void handleGetResponse(String senderId, ZMsg msg) {
-        String requestId = msg.popString();
-        String value = msg.popString();
-        
-        PendingRequest req = pendingRequests.get(requestId);
-        if (req != null) {
-            req.addResponse(value);
-        }
-    }
-    
     private void performGossipRound() {
         List<MembershipEntry> targets = gossipManager.selectGossipTargets();
         GossipMessage message = new GossipMessage(new ArrayList<>(gossipManager.getMembershipTable().values()));
         
         for (MembershipEntry target : targets) {
-            System.out.println("[ZMQ] Sending gossip to " + target.getNode().getNodeId());
+            //System.out.println("[ZMQ] Sending gossip to " + target.getNode().getNodeId());
             String targetId = target.getNode().getNodeId();
             String requestId = UUID.randomUUID().toString();
 
             // Track this gossip as a pending request so timeouts can be detected
             PendingRequest req = new PendingRequest(requestId, 1, new CompletableFuture<>(), targetId, "GOSSIP");
             pendingRequests.put(requestId, req);
-
-            System.out.println("[ZMQ] Sending gossip to " + targetId);
             sendMessage(targetId, "GOSSIP", message.toJson(), requestId);
         }
     }
@@ -273,7 +258,7 @@ public class ZeroMQManager {
 
         PendingRequest req = new PendingRequest(requestId, 1, future, nodeId, "PUT_REPLICA");
         pendingRequests.put(requestId, req);
-        
+        System.out.println("[ZMQ] Sending PUT_REPLICA requestId=" + requestId + " for key=" + key);
         sendMessage(nodeId, "PUT_REPLICA", key, value, requestId);
         
         return future;
@@ -478,10 +463,6 @@ public class ZeroMQManager {
         int ackCount;
         final String nodeId;
         final String requestType;
-
-        PendingRequest(String requestId, int requiredAcks, CompletableFuture<String> future) {
-            this(requestId, requiredAcks, future, null, null);
-        }
 
         PendingRequest(String requestId, int requiredAcks, CompletableFuture<String> future, String nodeId, String requestType) {
             this.requestId = requestId;

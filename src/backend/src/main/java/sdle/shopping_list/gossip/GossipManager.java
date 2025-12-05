@@ -29,9 +29,9 @@ public class GossipManager {
     private final ScheduledExecutorService scheduler;
     
     private ZeroMQManager zmqManager; // Add this field
-    
-    private static final long GOSSIP_INTERVAL_MS = 5000; // Gossip every 5 seconds
+
     private static final int GOSSIP_FANOUT = 3; // Number of nodes to gossip with each round
+    private static final boolean GOSSIP_VERBOSE = true; // Enable verbose logging
 
     public GossipManager(HashRingNode selfNode, DatabaseManager db, HashRing hashRing, List<HashRingNode> seedNodes) {
         this.selfNode = selfNode;
@@ -70,7 +70,7 @@ public class GossipManager {
             boolean isSelf = entry.getKey().equals(selfNode.getNodeId());
             if (isSeed || isSelf) continue;
 
-            System.out.println("[GOSSIP] Loading membership from DB: " + entry.getKey());
+            if(GOSSIP_VERBOSE) System.out.println("[GOSSIP] Loading membership from DB: " + entry.getKey());
             try {
                 MembershipEntry memberEntry = MembershipEntry.fromJson(entry.getValue());
 
@@ -82,7 +82,7 @@ public class GossipManager {
                 memberEntry.setState(MembershipState.SUSPECT);
                 membershipTable.put(entry.getKey(), memberEntry);
 
-                System.out.println("[GOSSIP] Loaded from DB as SUSPECT: " + entry.getKey());
+                if(GOSSIP_VERBOSE) System.out.println("[GOSSIP] Loaded from DB as SUSPECT: " + entry.getKey());
             } catch (Exception e) {
                 System.err.println("[GOSSIP] Failed to parse membership entry for " + entry.getKey());
             }
@@ -98,11 +98,11 @@ public class GossipManager {
             long hb = existing != null ? existing.getHeartbeat() : 0;
             MembershipEntry seedEntry = new MembershipEntry(seed, MembershipState.UP, hb);
             membershipTable.put(seed.getNodeId(), seedEntry);
-            System.out.println("[GOSSIP] Added seed node as UP: " + seed.getNodeId());
+            if(GOSSIP_VERBOSE) System.out.println("[GOSSIP] Added seed node as UP: " + seed.getNodeId());
         }
         // Persist initial state
         persistMembership();
-        System.out.println("[GOSSIP] Initialized with " + membershipTable.size() + " members");
+        if(GOSSIP_VERBOSE) System.out.println("[GOSSIP] Initialized with " + membershipTable.size() + " members");
     }
 
 
@@ -112,7 +112,7 @@ public class GossipManager {
      */
     public GossipMessage handleIncomingGossip(GossipMessage incomingMsg, String sourceNodeId) {
         mergeGossip(incomingMsg, sourceNodeId);
-        System.out.println("[GOSSIP] Handled incoming gossip from " + sourceNodeId);
+        if(GOSSIP_VERBOSE) System.out.println("[GOSSIP] Handled incoming gossip from " + sourceNodeId);
         return new GossipMessage(new ArrayList<>(membershipTable.values()));
     }
 
@@ -122,11 +122,11 @@ public class GossipManager {
     private synchronized void mergeGossip(GossipMessage incomingMsg, String sourceNodeId) {
         boolean changed = false;
         Set<String> newlyAddedNodes = new HashSet<>();
-        System.out.println("[GOSSIP] Merging gossip from " + sourceNodeId);
+        if(GOSSIP_VERBOSE) System.out.println("[GOSSIP] Merging gossip from " + sourceNodeId);
         
 
         for (MembershipEntry incoming : incomingMsg.getMembers()) {
-            System.out.println("[GOSSIP] Processing incoming membership entry: " + incoming);
+            if(GOSSIP_VERBOSE) System.out.println("[GOSSIP] Processing incoming membership entry: " + incoming);
             String nodeId = incoming.getNode().getNodeId();
             
             MembershipEntry existing = membershipTable.get(nodeId);
@@ -142,7 +142,7 @@ public class GossipManager {
                 }
                 membershipTable.put(nodeId, incoming);
                 changed = true;
-                System.out.println("[GOSSIP] Updated membership: " + incoming);
+                if(GOSSIP_VERBOSE) System.out.println("[GOSSIP] Updated membership: " + incoming);
                 
                 if (isNewUpNode) {
                     newlyAddedNodes.add(nodeId);
@@ -156,7 +156,7 @@ public class GossipManager {
             MembershipEntry source = membershipTable.get(sourceNodeId);
             if (source != null && (source.getState() == MembershipState.SUSPECT || source.getState() == MembershipState.DOWN)) {
                 updateMembershipState(source, MembershipState.UP);
-                System.out.println("[GOSSIP] Promoted " + sourceNodeId + " to UP");
+                if(GOSSIP_VERBOSE) System.out.println("[GOSSIP] Promoted " + sourceNodeId + " to UP");
                 newlyAddedNodes.add(sourceNodeId);
                 changed = true;
             }
@@ -178,17 +178,17 @@ public class GossipManager {
      * For each key we own, check if it should be transferred to the new node.
      */
     private void handleNewNodesJoined(Set<String> newNodeIds) {
-        System.out.println("[GOSSIP] Handling key redistribution for new nodes: " + newNodeIds);
+        if(GOSSIP_VERBOSE) System.out.println("[GOSSIP] Handling key redistribution for new nodes: " + newNodeIds);
         
         // Get all application keys (non-membership keys) from database
         List<String> allKeys = db.listApplicationKeys();
-        System.out.println("[GOSSIP] Total application keys to check: " + allKeys.size());
+        if(GOSSIP_VERBOSE) System.out.println("[GOSSIP] Total application keys to check: " + allKeys.size());
         for (String key : allKeys) {
             // Get the new preference list for this key
             List<HashRingNode> newPreferenceList = hashRing.getPreferenceList(key);
             
             if (newPreferenceList.isEmpty()) {
-                System.out.println("[GOSSIP] Preference list is empty for key '" + key + "'");
+                if(GOSSIP_VERBOSE) System.out.println("[GOSSIP] Preference list is empty for key '" + key + "'");
                 continue;
             }
             
@@ -197,23 +197,10 @@ public class GossipManager {
                 .anyMatch(node -> newNodeIds.contains(node.getNodeId()));
             
             if (!prefListContainsNewNode) {
-                System.out.println("[GOSSIP] Key '" + key + "' is not affected by new nodes");
+                if(GOSSIP_VERBOSE) System.out.println("[GOSSIP] Key '" + key + "' is not affected by new nodes");
                 continue; // This key is not affected by the new nodes
             }
-            
-            // Check if we (self) are still in the preference list
-            boolean selfInPrefList = newPreferenceList.stream()
-                .anyMatch(node -> node.getNodeId().equals(selfNode.getNodeId()));
-            
-            if (!selfInPrefList) {
-                // We are no longer in the preference list, delete the key
-                System.out.println("[GOSSIP] Deleting key '" + key + "' - no longer in preference list");
-                db.delete(key);
-                // TODO: Check if there is no problem in not transfering keys when self is not in new pref list (e.g if 3 new nodes join at once)
-                // For now, transfer even if not in the list anymore
-                // continue;
-            }
-            
+
             // All the nodes that remain in the preference list will transfer the key to the new nodes
             // TODO: Optimize so only one node transfers the key? (Coordinator - need efficient logic to know which keys is coordinating)
             // TODO: Or CRDT logic in replica PUT 
@@ -235,7 +222,7 @@ public class GossipManager {
      * This is called during rebalancing when new nodes join.
      */
     private void transferKeyToNode(HashRingNode targetNode, String key, String value) {
-        System.out.println("[GOSSIP] Transferring key '" + key + "' to node " + targetNode.getNodeId());
+        if(GOSSIP_VERBOSE) System.out.println("[GOSSIP] Transferring key '" + key + "' to node " + targetNode.getNodeId());
         
         if (zmqManager == null) {
             System.err.println("[GOSSIP] ZeroMQManager not set, cannot transfer key");
@@ -247,7 +234,7 @@ public class GossipManager {
     }
     
     /**
-     * Update HashRing with current UP nodes only.
+     * Update HashRing with current UP and SUSPECT nodes only.
      */
     private void updateHashRing() {
         List<HashRingNode> upNodes = membershipTable.values().stream()
@@ -256,7 +243,7 @@ public class GossipManager {
             .collect(Collectors.toList());
         
         hashRing.updateNodes(upNodes);
-        System.out.println("[GOSSIP] HashRing updated with " + upNodes.size() + " UP nodes");
+        if(GOSSIP_VERBOSE) System.out.println("[GOSSIP] HashRing updated with " + upNodes.size() + " UP nodes");
     }
 
     /**
@@ -280,7 +267,7 @@ public class GossipManager {
      * Graceful shutdown: mark self as LEAVING, gossip to peers, transfer data.
      */
     public void shutdown() {
-        System.out.println("[GOSSIP] Starting graceful shutdown...");
+        if(GOSSIP_VERBOSE) System.out.println("[GOSSIP] Starting graceful shutdown...");
 
         // Mark self as LEAVING
         MembershipEntry selfEntry = membershipTable.get(selfNode.getNodeId());
@@ -298,7 +285,7 @@ public class GossipManager {
             scheduler.shutdownNow();
         }
 
-        System.out.println("[GOSSIP] Shutdown complete");
+        if(GOSSIP_VERBOSE) System.out.println("[GOSSIP] Shutdown complete");
     }
 
     /**
@@ -337,7 +324,7 @@ public class GossipManager {
             newNodes.add(nodeId);
             handleNewNodesJoined(newNodes);
             
-            System.out.println("[GOSSIP] Node " + nodeId + " promoted to UP");
+            if(GOSSIP_VERBOSE) System.out.println("[GOSSIP] Node " + nodeId + " promoted to UP");
         }
     }
     
@@ -354,12 +341,12 @@ public class GossipManager {
         
         if (entry.getState() == MembershipState.UP && entry.getFailureCount() >= 1) {
             updateMembershipState(entry, MembershipState.SUSPECT);
-            System.out.println("[GOSSIP] Marked node as SUSPECT: " + nodeId);
+            if(GOSSIP_VERBOSE) System.out.println("[GOSSIP] Marked node as SUSPECT: " + nodeId);
             updateHashRing();
             persistMembership();
         } else if (entry.getState() == MembershipState.SUSPECT && entry.getFailureCount() >= 3) {
             updateMembershipState(entry, MembershipState.DOWN);
-            System.out.println("[GOSSIP] Marked node as DOWN: " + nodeId);
+            if(GOSSIP_VERBOSE) System.out.println("[GOSSIP] Marked node as DOWN: " + nodeId);
             persistMembership();
         }
     }
