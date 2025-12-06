@@ -36,7 +36,9 @@ public class ServerNode {
         this.gossipManager.setZmqManager(zmqManager);
     }
 
-    /** Starts the node server */
+    /**
+     * Starts the node server
+     */
     public void run() throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress(nodeInfo.getNodePort()), 0);
         System.out.println("[INFO] Server running at port " + nodeInfo.getNodePort());
@@ -53,7 +55,29 @@ public class ServerNode {
         zmqManager.start();
     }
 
-    /** Handles client PUT requests */
+    /**
+     * Handles client PUT requests.
+     *
+     * Current behaviour:
+     * 1. If this node is the coordinator for the requested key:
+     *    - Stores the value locally in the database.
+     *    - Initiates asynchronous replication to all UP nodes in the preference list using ZeroMQ.
+     *      Replication is fire-and-forget; failures are logged but do not affect the client response.
+     * 2. If another node is the coordinator:
+     *    - Checks membership (via Gossip). If coordinator is UP:
+     *        - Forwards the PUT to the coordinator using ZeroMQ (ForwardPutCommand).
+     *        - Waits up to 5 seconds for at least one ACK from the coordinator.
+     *        - If no ACK is received in that time, returns 502 (bad gateway / failed forwarding).
+     *    - If coordinator is not UP, returns 503 (service unavailable).
+     *
+     * TODOs:
+     *  - If the coordinator is down, one replica in the preference list should temporarily assume the coordinator role
+     *    and accept the write (to improve availability).
+     *  - Implement quorum writes: require a configurable number of replicas to acknowledge the write before responding to the client.
+     *  - Add versioning and conflict resolution (CRDTs) to handle concurrent writes and ensure consistency.
+     *  - Implement hinted handoff for failed replicas to ensure eventual consistency when nodes recover.
+     *
+     */
     private void handlePut(HttpExchange exchange) throws IOException {
         if (!exchange.getRequestMethod().equalsIgnoreCase("PUT")) {
             exchange.sendResponseHeaders(405, -1);
@@ -83,7 +107,7 @@ public class ServerNode {
 
         List<HashRingNode> upNodes = gossipManager.getUpNodes();
         boolean coordinatorIsUp = upNodes.stream()
-            .anyMatch(n -> n.getNodeId().equals(coordinator.getNodeId()));
+                .anyMatch(n -> n.getNodeId().equals(coordinator.getNodeId()));
         // TODO handle coordinator down case
         if (!coordinatorIsUp) {
             System.err.println("[ERROR] Coordinator " + coordinator.getNodeId() + " is not UP");
@@ -118,7 +142,28 @@ public class ServerNode {
         sendResponse(exchange, "Stored key=" + key);
     }
 
-    /** Handles client GET requests */
+    /**
+     * Handles client GET requests.
+     *
+     * Current behaviour: 
+     * 1. If this node is the coordinator for the requested key: 
+     *  - Read value from local DB and return it (404 if not present). 
+     * 2. If another node is the coordinator: 
+     *  - Check membership (via Gossip). If coordinator is UP: 
+     *      - Forward the GET to the coordinator using ZeroMQ (ForwardGetCommand). 
+     *      - The ZeroMQ forward requires at least one ACK to succeed; the code waits up to 
+     *        5 seconds for the forwarded request to complete. If no response/ACK in that time, 
+     *        the handler returns 502 (bad gateway / failed forwarding).
+     *  - If coordinator is not UP, return 503 (service unavailable) for now.
+     *
+     * TODOs: 
+     *  - Currently if the coordinator is down the request fails. Instead, one replica in the 
+     *    preference list should be able to serve the read (temporary coordinator / fallback).
+     *  - Implement quorum reads: query preference-list replicas, gather responses, and reconcile 
+     *    versions (merge/conflict-resolution using CRDTs). Perform read-repair on replicas
+     *    if divergence is detected.
+     *
+     */
     private void handleGet(HttpExchange exchange) throws IOException {
         if (!exchange.getRequestMethod().equalsIgnoreCase("GET")) {
             exchange.sendResponseHeaders(405, -1);
@@ -149,7 +194,7 @@ public class ServerNode {
             // Check if coordinator is UP
             List<HashRingNode> upNodes = gossipManager.getUpNodes();
             boolean coordinatorIsUp = upNodes.stream()
-                .anyMatch(n -> n.getNodeId().equals(coordinator.getNodeId()));
+                    .anyMatch(n -> n.getNodeId().equals(coordinator.getNodeId()));
 
             // TODO handle coordinator down case
             if (!coordinatorIsUp) {
@@ -176,19 +221,33 @@ public class ServerNode {
         sendResponse(exchange, response);
     }
 
-    /** Replicates PUT to all UP nodes in preference list using ZeroMQ */
+    /**
+     * Replicates PUT to all UP nodes in preference list using ZeroMQ.
+     *
+     * Current behaviour:
+     * - For each replica in the preference list:
+     *     - If the replica is UP, sends a PUT_REPLICA request via ZeroMQ and tracks the ACK (with a 2 second timeout).
+     *     - If the replica is DOWN, finds a surrogate node (the next UP node in the ring) and sends a HintedHandoffCommand to it.
+     *         - Hinted handoff is fire-and-forget; no ACK is tracked for these.
+     * - If any of the PUT_REPLICA requests fail (timeout or error), logs an error after 2 seconds.
+     * - Hinted handoff ACKs are not used for quorum or error tracking.
+     *
+     * TODOs:
+     * - Consider using hinted handoff ACKs for monitoring, but not for quorum.
+     */
     private void replicatePut(String key, String json) {
         List<HashRingNode> replicas = clusterRing.getPreferenceList(key);
         List<HashRingNode> upNodes = gossipManager.getUpNodes();
-        
+
         int writeQuorum = (clusterRing.getReplicationFactor() / 2) + 1;
         List<CompletableFuture<String>> futures = new ArrayList<>();
 
         for (HashRingNode replica : replicas) {
-            if (replica.getNodeId().equals(nodeInfo.getNodeId())) continue; // skip self
-
+            if (replica.getNodeId().equals(nodeInfo.getNodeId())) {
+                continue; // skip self
+            }
             boolean isUp = upNodes.stream()
-                .anyMatch(n -> n.getNodeId().equals(replica.getNodeId()));
+                    .anyMatch(n -> n.getNodeId().equals(replica.getNodeId()));
             if (!isUp) {
                 HashRingNode surrogate = findSurrogateNode(replica);
                 if (surrogate != null) {
@@ -204,21 +263,26 @@ public class ServerNode {
         // If any of the replicas fail, we log an error after timeout
         // (HintedHandoffCommands are fire-and-forget, so we don't track their completion here)
         CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new))
-            .orTimeout(2, TimeUnit.SECONDS)
-            .exceptionally(ex -> {
-                System.err.println("[ERROR] Replication failed for key=" + key);
-                return null;
-            });
+                .orTimeout(2, TimeUnit.SECONDS)
+                .exceptionally(ex -> {
+                    System.err.println("[ERROR] Replication failed for key=" + key);
+                    return null;
+                });
     }
-    /** Finds a surrogate node for hinted handoff */
+
+    /**
+     * Finds a surrogate node for hinted handoff
+     */
     private HashRingNode findSurrogateNode(HashRingNode failedNode) {
         List<HashRingNode> upNodes = gossipManager.getUpNodes();
-        if (upNodes.isEmpty()) return null;
-                // Convert upNodes to a Set for faster lookup
+        if (upNodes.isEmpty()) {
+            return null;
+        }
+        // Convert upNodes to a Set for faster lookup
         Set<String> upNodeIds = upNodes.stream()
-            .map(HashRingNode::getNodeId)
-            .collect(Collectors.toSet());
-        
+                .map(HashRingNode::getNodeId)
+                .collect(Collectors.toSet());
+
         HashRingNode candidate = clusterRing.getNextHashRingNode(failedNode);
         while (candidate != null) {
             if (upNodeIds.contains(candidate.getNodeId())) {
@@ -226,11 +290,13 @@ public class ServerNode {
             }
             candidate = clusterRing.getNextHashRingNode(candidate);
         }
-        
+
         return null;
     }
 
-    /** Graceful shutdown */
+    /**
+     * Graceful shutdown
+     */
     public void shutdown() {
         System.out.println("[INFO] Shutting down node " + nodeInfo.getNodeId());
         zmqManager.shutdown();
@@ -238,7 +304,9 @@ public class ServerNode {
         db.close();
     }
 
-    /** Utility: send response */
+    /**
+     * Utility: send response
+     */
     private void sendResponse(HttpExchange exchange, String response) throws IOException {
         exchange.sendResponseHeaders(200, response.getBytes().length);
         try (OutputStream os = exchange.getResponseBody()) {
@@ -246,9 +314,13 @@ public class ServerNode {
         }
     }
 
-    /** Utility: extract query param */
+    /**
+     * Utility: extract query param
+     */
     private String getQueryParam(String query, String key) {
-        if (query == null) return null;
+        if (query == null) {
+            return null;
+        }
         for (String param : query.split("&")) {
             String[] parts = param.split("=");
             if (parts.length == 2 && parts[0].equals(key)) {
@@ -262,8 +334,14 @@ public class ServerNode {
         return nodeInfo;
     }
 
-
-    /** Debug handler: returns key hash, coordinator, replication list and performs GET */
+    /**
+     * Debug handler: returns key hash, coordinator, replication list and
+     * performs GET
+     *
+     * NOTE: This handler is for debugging and development purposes only.
+     * It is not production-grade code and is intended to help verify correctness
+     * and cluster state during development.
+     */
     private void handleDebugGet(HttpExchange exchange) throws IOException {
         if (!exchange.getRequestMethod().equalsIgnoreCase("GET")) {
             exchange.sendResponseHeaders(405, -1);
@@ -276,14 +354,14 @@ public class ServerNode {
             exchange.sendResponseHeaders(400, -1);
             return;
         }
-        
+
         // Get coordinator and replica list
         HashRingNode coordinator = clusterRing.getCoordinator(key);
         List<HashRingNode> replicas = clusterRing.getPreferenceList(key);
 
         // Determine if this node is part of the preference list (a replica)
         boolean iAmInPreferenceList = replicas.stream()
-            .anyMatch(r -> r.getNodeId().equals(nodeInfo.getNodeId()));
+                .anyMatch(r -> r.getNodeId().equals(nodeInfo.getNodeId()));
 
         // Try to obtain the value:
         // - If this node is in the preference list: read locally (do NOT redirect to coordinator)
@@ -300,7 +378,7 @@ public class ServerNode {
             }
             List<HashRingNode> upNodes = gossipManager.getUpNodes();
             boolean coordinatorIsUp = upNodes.stream()
-                .anyMatch(n -> n.getNodeId().equals(coordinator.getNodeId()));
+                    .anyMatch(n -> n.getNodeId().equals(coordinator.getNodeId()));
             if (!coordinatorIsUp) {
                 exchange.sendResponseHeaders(503, -1);
                 return;
@@ -337,8 +415,12 @@ public class ServerNode {
         // Only include replicas that are NOT the coordinator
         boolean first = true;
         for (HashRingNode r : replicas) {
-            if (coordinator != null && r.getNodeId().equals(coordinator.getNodeId())) continue;
-            if (!first) sb.append(",\n");
+            if (coordinator != null && r.getNodeId().equals(coordinator.getNodeId())) {
+                continue;
+            }
+            if (!first) {
+                sb.append(",\n");
+            }
             sb.append(indent).append(indent).append("{\n");
             sb.append(indent).append(indent).append(indent).append("\"id\": \"").append(escapeJson(r.getNodeId())).append("\",\n");
             sb.append(indent).append(indent).append(indent).append("\"host\": \"").append(escapeJson(r.getNodeAddress())).append("\",\n");
@@ -367,18 +449,19 @@ public class ServerNode {
 }
 
 class HintedHandoffCommand extends Command {
+
     private final String surrogateNodeId;
     private final String targetNodeId;
     private final String key;
     private final String value;
-    
+
     public HintedHandoffCommand(String surrogateNodeId, String targetNodeId, String key, String value) {
         this.surrogateNodeId = surrogateNodeId;
         this.targetNodeId = targetNodeId;
         this.key = key;
         this.value = value;
     }
-    
+
     @Override
     public void execute(ZeroMQManager zmqManager) {
         System.out.println("[HANDOFF] Storing key=" + key + " at surrogate " + surrogateNodeId + " for target " + targetNodeId);
@@ -387,16 +470,17 @@ class HintedHandoffCommand extends Command {
 }
 
 class ForwardPutCommand extends Command {
+
     private final String targetNodeId;
     private final String key;
     private final String value;
-    
+
     public ForwardPutCommand(String targetNodeId, String key, String value) {
         this.targetNodeId = targetNodeId;
         this.key = key;
         this.value = value;
     }
-    
+
     @Override
     public void execute(ZeroMQManager zmqManager) {
         zmqManager.sendForwardPut(targetNodeId, key, value, future);
@@ -404,19 +488,17 @@ class ForwardPutCommand extends Command {
 }
 
 class ForwardGetCommand extends Command {
+
     private final String targetNodeId;
     private final String key;
-    
+
     public ForwardGetCommand(String targetNodeId, String key) {
         this.targetNodeId = targetNodeId;
         this.key = key;
     }
-    
+
     @Override
     public void execute(ZeroMQManager zmqManager) {
         zmqManager.sendForwardGet(targetNodeId, key, future);
     }
 }
-
-
-
