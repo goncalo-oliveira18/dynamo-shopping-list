@@ -145,24 +145,25 @@ public class ServerNode {
     /**
      * Handles client GET requests.
      *
-     * Current behaviour: 
-     * 1. If this node is the coordinator for the requested key: 
-     *  - Read value from local DB and return it (404 if not present). 
-     * 2. If another node is the coordinator: 
-     *  - Check membership (via Gossip). If coordinator is UP: 
-     *      - Forward the GET to the coordinator using ZeroMQ (ForwardGetCommand). 
-     *      - The ZeroMQ forward requires at least one ACK to succeed; the code waits up to 
-     *        5 seconds for the forwarded request to complete. If no response/ACK in that time, 
-     *        the handler returns 502 (bad gateway / failed forwarding).
-     *  - If coordinator is not UP, return 503 (service unavailable) for now.
+     * Current behaviour:
+     * 1. If this node is in the preference list for the requested key:
+     *    - Performs a quorum read locally (currently just returns local value).
+     *    - Returns 404 if key is not found.
+     * 2. If this node is NOT in the preference list:
+     *    - Forwards the GET to a node in the preference list via ZeroMQ (ForwardGetCommand).
+     *    - Priority order: coordinator first (if UP), then other replicas in preference list.
+     *    - Waits up to 5 seconds for each forwarding attempt.
+     *    - If a replica times out or fails, tries the next replica in the list.
+     *    - Returns 503 (service unavailable) if all replicas fail.
      *
-     * TODOs: 
-     *  - Currently if the coordinator is down the request fails. Instead, one replica in the 
-     *    preference list should be able to serve the read (temporary coordinator / fallback).
-     *  - Implement quorum reads: query preference-list replicas, gather responses, and reconcile 
-     *    versions (merge/conflict-resolution using CRDTs). Perform read-repair on replicas
-     *    if divergence is detected.
+     * Key insight: Any node in the preference list can serve the read, not just the coordinator.
+     * The coordinator is simply the preferred first choice for forwarding.
      *
+     * TODOs:
+     *  - Implement full quorum reads in performQuorumRead(): query multiple replicas via ZeroMQ,
+     *    gather responses, and reconcile versions using CRDT merge logic.
+     *  - Perform read-repair: if replicas have divergent versions, propagate the merged result
+     *    back to outdated replicas to ensure eventual consistency.
      */
     private void handleGet(HttpExchange exchange) throws IOException {
         if (!exchange.getRequestMethod().equalsIgnoreCase("GET")) {
@@ -179,46 +180,97 @@ public class ServerNode {
         }
 
         HashRingNode coordinator = clusterRing.getCoordinator(key);
-        String response;
-
-        if (coordinator != null && coordinator.getNodeId().equals(nodeInfo.getNodeId())) {
-            // I am the coordinator for this key
-            String value = db.get(key);
-            if (value != null) {
-                response = value;
+        List<HashRingNode> preferenceList = clusterRing.getPreferenceList(key);
+        
+        // Check if I am in the preference list
+        boolean iAmInPreferenceList = preferenceList.stream()
+                .anyMatch(r -> r.getNodeId().equals(nodeInfo.getNodeId()));
+        
+        if (iAmInPreferenceList) {
+            // I can handle this read directly - gather versions and merge
+            String response = performQuorumRead(key, preferenceList);
+            if (response != null) {
+                sendResponse(exchange, response);
             } else {
                 exchange.sendResponseHeaders(404, -1);
-                return;
             }
-        } else if (coordinator != null) {
-            // Check if coordinator is UP
-            List<HashRingNode> upNodes = gossipManager.getUpNodes();
-            boolean coordinatorIsUp = upNodes.stream()
-                    .anyMatch(n -> n.getNodeId().equals(coordinator.getNodeId()));
-
-            // TODO handle coordinator down case
-            if (!coordinatorIsUp) {
-                System.err.println("[ERROR] Coordinator " + coordinator.getNodeId() + " is not UP");
-                exchange.sendResponseHeaders(503, -1);
-                return;
-            }
-
-            // Forward GET to coordinator via ZeroMQ
-            try {
-                ForwardGetCommand cmd = new ForwardGetCommand(coordinator.getNodeId(), key);
-                zmqManager.submitCommand(cmd);
-                response = cmd.getFuture().get(5, TimeUnit.SECONDS);
-            } catch (Exception e) {
-                System.err.println("[ERROR] Failed forwarding GET: " + e.getMessage());
-                exchange.sendResponseHeaders(502, -1);
-                return;
-            }
-        } else {
-            exchange.sendResponseHeaders(404, -1);
             return;
         }
+        
+        // I'm not in preference list - forward to nodes that are
+        // Try coordinator first (if UP), then fall back to other replicas
+        List<HashRingNode> upNodes = gossipManager.getUpNodes();
+        
+        if (coordinator != null) {
+            boolean coordinatorIsUp = upNodes.stream()
+                    .anyMatch(n -> n.getNodeId().equals(coordinator.getNodeId()));
+            
+            if (coordinatorIsUp) {
+                try {
+                    ForwardGetCommand cmd = new ForwardGetCommand(coordinator.getNodeId(), key);
+                    zmqManager.submitCommand(cmd);
+                    String response = cmd.getFuture().get(5, TimeUnit.SECONDS);
+                    sendResponse(exchange, response);
+                    return;
+                } catch (Exception e) {
+                    System.err.println("[WARN] Coordinator failed, trying other replicas: " + e.getMessage());
+                }
+            }
+        }
+        
+        // Coordinator failed or not UP - try other replicas in preference list
+        for (HashRingNode replica : preferenceList) {
+            if (coordinator != null && replica.getNodeId().equals(coordinator.getNodeId())) {
+                continue; // Already tried coordinator
+            }
+            
+            boolean isUp = upNodes.stream()
+                    .anyMatch(n -> n.getNodeId().equals(replica.getNodeId()));
+            
+            if (isUp) {
+                try {
+                    ForwardGetCommand cmd = new ForwardGetCommand(replica.getNodeId(), key);
+                    zmqManager.submitCommand(cmd);
+                    String response = cmd.getFuture().get(5, TimeUnit.SECONDS);
+                    sendResponse(exchange, response);
+                    return;
+                } catch (Exception e) {
+                    System.err.println("[WARN] Replica " + replica.getNodeId() + " failed: " + e.getMessage());
+                    // Continue to next replica
+                }
+            }
+        }
+        
+        // All replicas failed
+        exchange.sendResponseHeaders(503, -1);
+    }
 
-        sendResponse(exchange, response);
+    /**
+     * Performs a quorum read by gathering versions from replicas and merging them.
+     * 
+     * Current implementation (Phase 1 - Simple):
+     * - Reads local value
+     * - TODO: Query other replicas in preference list via ZeroMQ
+     * - TODO: Merge versions using CRDT logic
+     * - TODO: Perform read repair if inconsistencies detected
+     */
+    private String performQuorumRead(String key, List<HashRingNode> preferenceList) {
+        System.out.println("[INFO] Performing quorum read for key=" + key);
+        
+        // Phase 1: Just return local value
+        // Later: gather from multiple replicas and merge
+        String localValue = db.get(key);
+        
+        // TODO: Implement actual quorum read
+        // List<CompletableFuture<String>> futures = new ArrayList<>();
+        // for (HashRingNode replica : preferenceList) {
+        //     if (!replica.getNodeId().equals(nodeInfo.getNodeId())) {
+        //         futures.add(zmqManager.sendDirectRead(replica.getNodeId(), key));
+        //     }
+        // }
+        // Gather responses, merge with CRDT logic, perform read repair
+        
+        return localValue;
     }
 
     /**

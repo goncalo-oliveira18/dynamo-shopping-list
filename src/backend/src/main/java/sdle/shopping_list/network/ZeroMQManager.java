@@ -441,6 +441,8 @@ public class ZeroMQManager {
         
         System.out.println("[ZMQ] Received forwarded GET for key=" + key);
         
+        // This node should be in preference list - perform quorum read
+        // For now, just read locally (TODO: implement full quorum logic)
         String value = db.get(key);
         
         if (value != null) {
