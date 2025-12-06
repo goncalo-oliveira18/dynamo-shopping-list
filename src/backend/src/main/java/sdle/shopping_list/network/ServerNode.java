@@ -6,10 +6,8 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
-import java.util.stream.Collectors;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -59,24 +57,23 @@ public class ServerNode {
      * Handles client PUT requests.
      *
      * Current behaviour:
-     * 1. If this node is the coordinator for the requested key:
+     * 1. If this node is in the preference list for the requested key:
      *    - Stores the value locally in the database.
      *    - Initiates asynchronous replication to all UP nodes in the preference list using ZeroMQ.
-     *      Replication is fire-and-forget; failures are logged but do not affect the client response.
-     * 2. If another node is the coordinator:
-     *    - Checks membership (via Gossip). If coordinator is UP:
-     *        - Forwards the PUT to the coordinator using ZeroMQ (ForwardPutCommand).
-     *        - Waits up to 5 seconds for at least one ACK from the coordinator.
-     *        - If no ACK is received in that time, returns 502 (bad gateway / failed forwarding).
-     *    - If coordinator is not UP, returns 503 (service unavailable).
+     *    - For DOWN replicas, uses hinted handoff (stores data on surrogate nodes).
+     * 2. If this node is NOT in the preference list:
+     *    - Forwards the PUT to a node in the preference list via ZeroMQ (ForwardPutCommand).
+     *    - Priority order: coordinator first (if UP), then other replicas in preference list.
+     *    - Waits up to 5 seconds for each forwarding attempt.
+     *    - If a replica times out or fails, tries the next replica in the list.
+     *    - Returns 503 (service unavailable) if all replicas fail.
+     *
+     * Key insight: Any node in the preference list can handle writes, not just the coordinator.
+     * The coordinator is simply the preferred first choice for forwarding.
      *
      * TODOs:
-     *  - If the coordinator is down, one replica in the preference list should temporarily assume the coordinator role
-     *    and accept the write (to improve availability).
      *  - Implement quorum writes: require a configurable number of replicas to acknowledge the write before responding to the client.
      *  - Add versioning and conflict resolution (CRDTs) to handle concurrent writes and ensure consistency.
-     *  - Implement hinted handoff for failed replicas to ensure eventual consistency when nodes recover.
-     *
      */
     private void handlePut(HttpExchange exchange) throws IOException {
         if (!exchange.getRequestMethod().equalsIgnoreCase("PUT")) {
@@ -98,48 +95,51 @@ public class ServerNode {
             return;
         }
 
-        HashRingNode coordinator = clusterRing.getCoordinator(key);
-
-        if (coordinator == null) {
-            exchange.sendResponseHeaders(404, -1);
+        List<HashRingNode> preferenceList = clusterRing.getPreferenceList(key);
+        
+        // Check if I am in the preference list
+        boolean iAmInPreferenceList = preferenceList.stream()
+                .anyMatch(r -> r.getNodeId().equals(nodeInfo.getNodeId()));
+        
+        if (iAmInPreferenceList) {
+            // I can handle this write directly
+            System.out.println("[INFO] PUT received: key=" + key + ", value=" + json);
+            
+            // Store locally
+            db.put(key, json);
+            System.out.println("[INFO] Stored key locally: " + key);
+            
+            // Replicate asynchronously (only to UP nodes) via ZeroMQ
+            new Thread(() -> replicatePut(key, json)).start();
+            
+            sendResponse(exchange, "Stored key=" + key);
             return;
         }
-
+        
+        // I'm not in preference list - forward to nodes that are
+        // Try coordinator first (preferenceList[0]) (if UP), then fall back to other replicas
         List<HashRingNode> upNodes = gossipManager.getUpNodes();
-        boolean coordinatorIsUp = upNodes.stream()
-                .anyMatch(n -> n.getNodeId().equals(coordinator.getNodeId()));
-        // TODO handle coordinator down case
-        if (!coordinatorIsUp) {
-            System.err.println("[ERROR] Coordinator " + coordinator.getNodeId() + " is not UP");
-            exchange.sendResponseHeaders(503, -1); // Service unavailable
-            return;
-        }
-
-        if (!coordinator.getNodeId().equals(nodeInfo.getNodeId())) {
-            // Not the coordinator: forward to coordinator via ZeroMQ
-            System.out.println("[INFO] Forwarding PUT for key=" + key + " to coordinator=" + coordinator.getNodeId());
-            try {
-                ForwardPutCommand cmd = new ForwardPutCommand(coordinator.getNodeId(), key, json);
-                zmqManager.submitCommand(cmd);
-                String result = cmd.getFuture().get(5, TimeUnit.SECONDS);
-                sendResponse(exchange, result);
-            } catch (Exception e) {
-                System.err.println("[ERROR] Failed forwarding PUT to coordinator: " + e.getMessage());
-                exchange.sendResponseHeaders(502, -1);
+        for (HashRingNode replica : preferenceList) {            
+            boolean isUp = upNodes.stream()
+                    .anyMatch(n -> n.getNodeId().equals(replica.getNodeId()));
+            
+            if (isUp) {
+                System.out.println("[INFO] Forwarding PUT for key=" + key + " to node=" + replica.getNodeId());
+                try {
+                    ForwardPutCommand cmd = new ForwardPutCommand(replica.getNodeId(), key, json);
+                    zmqManager.submitCommand(cmd);
+                    String result = cmd.getFuture().get(5, TimeUnit.SECONDS);
+                    sendResponse(exchange, result);
+                    return;
+                } catch (Exception e) {
+                    System.err.println("[WARN] Node " + replica.getNodeId() + " failed: " + e.getMessage());
+                    // Continue to next node in preference list
+                }
             }
-            return;
         }
-
-        System.out.println("[INFO] PUT received: key=" + key + ", value=" + json);
-
-        // Store locally
-        db.put(key, json);
-        System.out.println("[INFO] Stored key locally: " + key);
-
-        // Replicate asynchronously (only to UP nodes) via ZeroMQ
-        new Thread(() -> replicatePut(key, json)).start();
-
-        sendResponse(exchange, "Stored key=" + key);
+        
+        // All nodes in preference list failed
+        exchange.sendResponseHeaders(503, -1);
     }
 
     /**
@@ -178,8 +178,6 @@ public class ServerNode {
             exchange.sendResponseHeaders(400, -1);
             return;
         }
-
-        HashRingNode coordinator = clusterRing.getCoordinator(key);
         List<HashRingNode> preferenceList = clusterRing.getPreferenceList(key);
         
         // Check if I am in the preference list
@@ -197,33 +195,11 @@ public class ServerNode {
             return;
         }
         
-        // I'm not in preference list - forward to nodes that are
-        // Try coordinator first (if UP), then fall back to other replicas
         List<HashRingNode> upNodes = gossipManager.getUpNodes();
         
-        if (coordinator != null) {
-            boolean coordinatorIsUp = upNodes.stream()
-                    .anyMatch(n -> n.getNodeId().equals(coordinator.getNodeId()));
-            
-            if (coordinatorIsUp) {
-                try {
-                    ForwardGetCommand cmd = new ForwardGetCommand(coordinator.getNodeId(), key);
-                    zmqManager.submitCommand(cmd);
-                    String response = cmd.getFuture().get(5, TimeUnit.SECONDS);
-                    sendResponse(exchange, response);
-                    return;
-                } catch (Exception e) {
-                    System.err.println("[WARN] Coordinator failed, trying other replicas: " + e.getMessage());
-                }
-            }
-        }
-        
-        // Coordinator failed or not UP - try other replicas in preference list
-        for (HashRingNode replica : preferenceList) {
-            if (coordinator != null && replica.getNodeId().equals(coordinator.getNodeId())) {
-                continue; // Already tried coordinator
-            }
-            
+        // I'm not in preference list - forward to nodes that are
+        // Try coordinator first (preferenceList[0]) (if UP), then fall back to other replicas
+        for (HashRingNode replica : preferenceList) {            
             boolean isUp = upNodes.stream()
                     .anyMatch(n -> n.getNodeId().equals(replica.getNodeId()));
             
@@ -235,13 +211,13 @@ public class ServerNode {
                     sendResponse(exchange, response);
                     return;
                 } catch (Exception e) {
-                    System.err.println("[WARN] Replica " + replica.getNodeId() + " failed: " + e.getMessage());
-                    // Continue to next replica
+                    System.err.println("[WARN] Node " + replica.getNodeId() + " failed: " + e.getMessage());
+                    // Continue to next node in preference list
                 }
             }
         }
         
-        // All replicas failed
+        // All nodes in preference list failed
         exchange.sendResponseHeaders(503, -1);
     }
 
@@ -301,7 +277,7 @@ public class ServerNode {
             boolean isUp = upNodes.stream()
                     .anyMatch(n -> n.getNodeId().equals(replica.getNodeId()));
             if (!isUp) {
-                HashRingNode surrogate = findSurrogateNode(replica);
+                HashRingNode surrogate = zmqManager.findSurrogateNode(replica);
                 if (surrogate != null) {
                     System.out.println("[HANDOFF] Replica " + replica.getNodeId() + " is DOWN. Using surrogate " + surrogate.getNodeId());
                     zmqManager.submitCommand(new HintedHandoffCommand(surrogate.getNodeId(), replica.getNodeId(), key, json));
@@ -320,30 +296,6 @@ public class ServerNode {
                     System.err.println("[ERROR] Replication failed for key=" + key);
                     return null;
                 });
-    }
-
-    /**
-     * Finds a surrogate node for hinted handoff
-     */
-    private HashRingNode findSurrogateNode(HashRingNode failedNode) {
-        List<HashRingNode> upNodes = gossipManager.getUpNodes();
-        if (upNodes.isEmpty()) {
-            return null;
-        }
-        // Convert upNodes to a Set for faster lookup
-        Set<String> upNodeIds = upNodes.stream()
-                .map(HashRingNode::getNodeId)
-                .collect(Collectors.toSet());
-
-        HashRingNode candidate = clusterRing.getNextHashRingNode(failedNode);
-        while (candidate != null) {
-            if (upNodeIds.contains(candidate.getNodeId())) {
-                return candidate;
-            }
-            candidate = clusterRing.getNextHashRingNode(candidate);
-        }
-
-        return null;
     }
 
     /**

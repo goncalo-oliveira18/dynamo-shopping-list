@@ -398,20 +398,35 @@ public class ZeroMQManager {
         
         System.out.println("[ZMQ] Received forwarded PUT for key=" + key);
         
-        // Store locally as coordinator
+        // Store locally (I am in the preference list)
         db.put(key, value);
+        System.out.println("[ZMQ] Stored forwarded PUT key=" + key);
         
-        // Replicate to preference list
+        // Replicate to other nodes in preference list
         List<HashRingNode> replicas = hashRing.getPreferenceList(key);
+        List<HashRingNode> upNodes = gossipManager.getUpNodes();
         List<CompletableFuture<String>> futures = new ArrayList<>();
         
         for (HashRingNode replica : replicas) {
-            if (replica.getNodeId().equals(selfNode.getNodeId())) continue;
+            if (replica.getNodeId().equals(selfNode.getNodeId())) {
+                continue; // Skip self
+            }
             
-            CompletableFuture<String> future = sendPutReplica(replica.getNodeId(), key, value);
-            futures.add(future);
+            boolean isUp = upNodes.stream()
+                    .anyMatch(n -> n.getNodeId().equals(replica.getNodeId()));
+            
+            if (isUp) {
+                CompletableFuture<String> future = sendPutReplica(replica.getNodeId(), key, value);
+                futures.add(future);
+            } else {
+                // Replica is DOWN - use hinted handoff
+                HashRingNode surrogate = findSurrogateNode(replica);
+                if (surrogate != null) {
+                    System.out.println("[ZMQ] Replica " + replica.getNodeId() + " is DOWN. Using surrogate " + surrogate.getNodeId());
+                    sendHintedHandoff(surrogate.getNodeId(), replica.getNodeId(), key, value);
+                }
+            }
         }
-        
         // Wait for quorum and respond
         CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new))
             .orTimeout(2, TimeUnit.SECONDS)
@@ -422,6 +437,27 @@ public class ZeroMQManager {
                 sendMessage(senderId, "FORWARD_PUT_RESPONSE", requestId, "ERROR");
                 return null;
             });
+    }
+
+    public HashRingNode findSurrogateNode(HashRingNode failedNode) {
+        List<HashRingNode> upNodes = gossipManager.getUpNodes();
+        if (upNodes.isEmpty()) {
+            return null;
+        }
+        
+        Set<String> upNodeIds = upNodes.stream()
+                .map(HashRingNode::getNodeId)
+                .collect(java.util.stream.Collectors.toSet());
+
+        HashRingNode candidate = hashRing.getNextHashRingNode(failedNode);
+        while (candidate != null) {
+            if (upNodeIds.contains(candidate.getNodeId())) {
+                return candidate;
+            }
+            candidate = hashRing.getNextHashRingNode(candidate);
+        }
+
+        return null;
     }
     
     private void handleForwardPutResponse(String senderId, ZMsg msg) {
