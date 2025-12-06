@@ -22,6 +22,7 @@ import sdle.shopping_list.database.DatabaseManager;
 import sdle.shopping_list.gossip.GossipManager;
 import sdle.shopping_list.gossip.GossipMessage;
 import sdle.shopping_list.gossip.MembershipEntry;
+import sdle.shopping_list.gossip.MembershipState;
 import sdle.shopping_list.hashring.HashRing;
 import sdle.shopping_list.hashring.HashRingNode;
 
@@ -109,6 +110,7 @@ public class ZeroMQManager {
             case "PUT_REPLICA" -> handlePutReplica(senderId, msg);
             case "PUT_REPLICA_ACK" -> handlePutReplicaAck(senderId, msg);
             case "HINTED_HANDOFF" -> handleHintedHandoff(senderId, msg);
+            case "HINTED_HANDOFF_ACK" -> handleHintedHandoffAck(senderId, msg);
             case "REBALANCE_PUT" -> handleRebalancePut(senderId, msg);
             case "REBALANCE_ACK" -> handleRebalanceAck(senderId, msg);
             case "FORWARD_PUT" -> handleForwardPut(senderId, msg);
@@ -135,7 +137,9 @@ public class ZeroMQManager {
         
         gossipManager.handleIncomingGossip(incomingMsg, senderId);
         
-        GossipMessage response = new GossipMessage(new ArrayList<>(gossipManager.getMembershipTable().values()));
+        GossipMessage response = new GossipMessage(new ArrayList<>(gossipManager.getMembershipTable().values().stream()
+            .filter(entry -> entry.getState() != MembershipState.LOADED_FROM_DB)
+            .toList()));
         if (requestId != null) {
             sendMessage(senderId, "GOSSIP_RESPONSE", response.toJson(), requestId);
         } else {
@@ -156,8 +160,7 @@ public class ZeroMQManager {
         GossipMessage responseMsg = GossipMessage.fromJson(json);
         
         gossipManager.handleIncomingGossip(responseMsg, senderId);
-        gossipManager.markNodeResponsive(senderId);
-
+        
         // Correlate with pending request if present
         if (requestId != null) {
             PendingRequest req = pendingRequests.get(requestId);
@@ -197,11 +200,22 @@ public class ZeroMQManager {
         String targetNodeId = msg.popString();
         String key = msg.popString();
         String value = msg.popString();
+        String requestId = msg.popString();
         
         db.putHintedHandoff(targetNodeId, key, value);
         System.out.println("[ZMQ] Stored hinted handoff for " + targetNodeId + ", key=" + key);
         
-        sendMessage(senderId, "HINTED_HANDOFF_ACK", key);
+        sendMessage(senderId, "HINTED_HANDOFF_ACK", requestId);
+        System.out.println("[ZMQ] Sent HINTED_HANDOFF_ACK for requestId=" + requestId);
+    }
+    
+    private void handleHintedHandoffAck(String senderId, ZMsg msg) {
+        String requestId = msg.popString();
+        PendingRequest req = pendingRequests.get(requestId);
+        if (req != null) {
+            req.addAck();
+            System.out.println("[ZMQ] Received HINTED_HANDOFF_ACK from " + senderId + " for requestId=" + requestId);
+        }
     }
     
     private void handleRebalancePut(String senderId, ZMsg msg) {
@@ -238,7 +252,9 @@ public class ZeroMQManager {
     
     private void performGossipRound() {
         List<MembershipEntry> targets = gossipManager.selectGossipTargets();
-        GossipMessage message = new GossipMessage(new ArrayList<>(gossipManager.getMembershipTable().values()));
+        GossipMessage message = new GossipMessage(new ArrayList<>(gossipManager.getMembershipTable().values().stream()
+            .filter(entry -> entry.getState() != MembershipState.LOADED_FROM_DB)
+            .toList()));
         
         for (MembershipEntry target : targets) {
             //System.out.println("[ZMQ] Sending gossip to " + target.getNode().getNodeId());
@@ -260,6 +276,19 @@ public class ZeroMQManager {
         pendingRequests.put(requestId, req);
         System.out.println("[ZMQ] Sending PUT_REPLICA requestId=" + requestId + " for key=" + key);
         sendMessage(nodeId, "PUT_REPLICA", key, value, requestId);
+        
+        return future;
+    }
+    
+    public CompletableFuture<String> sendHintedHandoff(String surrogateNodeId, String targetNodeId, String key, String value) {
+        CompletableFuture<String> future = new CompletableFuture<>();
+        String requestId = UUID.randomUUID().toString();
+        
+        PendingRequest req = new PendingRequest(requestId, 1, future, surrogateNodeId, "HINTED_HANDOFF");
+        pendingRequests.put(requestId, req);
+        
+        System.out.println("[ZMQ] Sending HINTED_HANDOFF requestId=" + requestId + " to surrogate=" + surrogateNodeId + " for target=" + targetNodeId + ", key=" + key);
+        sendMessage(surrogateNodeId, "HINTED_HANDOFF", targetNodeId, key, value, requestId);
         
         return future;
     }

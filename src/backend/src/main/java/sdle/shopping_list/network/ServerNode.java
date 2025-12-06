@@ -464,8 +464,7 @@ class HintedHandoffCommand extends Command {
 
     @Override
     public void execute(ZeroMQManager zmqManager) {
-        System.out.println("[HANDOFF] Storing key=" + key + " at surrogate " + surrogateNodeId + " for target " + targetNodeId);
-        // ZMQ manager will send HINTED_HANDOFF message
+        zmqManager.sendHintedHandoff(surrogateNodeId, targetNodeId, key, value);
     }
 }
 

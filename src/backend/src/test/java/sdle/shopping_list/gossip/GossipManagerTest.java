@@ -168,25 +168,27 @@ class GossipManagerTest {
     void testHandleIncomingGossipPromoteSuspectToUp() {
         List<HashRingNode> seedNodes = new ArrayList<>();
         gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
-        
+        gossipManager.setZmqManager(new MockZeroMQManager());
         // Add node2 as SUSPECT
         HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 3, 1);
         MembershipEntry entry2 = new MembershipEntry(node2, MembershipState.SUSPECT, 5);
         gossipManager.addToMembershipTable("node2", entry2);
         
-        // Receive gossip from node2 (means it's alive)
-        gossipManager.handleIncomingGossip(new GossipMessage(new ArrayList<>()), "node2");
+        // Receive gossip from node2 with itself as UP in the message
+        // (node2 sends its own membership table which includes itself as UP)
+        MembershipEntry node2SelfEntry = new MembershipEntry(node2, MembershipState.UP, 10);
+        gossipManager.handleIncomingGossip(new GossipMessage(List.of(node2SelfEntry)), "node2");
         
         Map<String, MembershipEntry> membership = gossipManager.getMembershipTable();
         assertEquals(MembershipState.UP, membership.get("node2").getState());
     }
 
     @Test
-    void testHandleIncomingGossipNotDetomingSelf() {
+    void testHandleIncomingGossipNotDemotingSelf() {
         List<HashRingNode> seedNodes = new ArrayList<>();
         gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
         
-        // Create gossip containing self node with different heartbeat
+        // Create gossip containing self node with different heartbeat and state
         MembershipEntry selfEntry = new MembershipEntry(selfNode, MembershipState.SUSPECT, 999);
         GossipMessage incomingMsg = new GossipMessage(List.of(selfEntry));
         
@@ -194,9 +196,10 @@ class GossipManagerTest {
         
         Map<String, MembershipEntry> membership = gossipManager.getMembershipTable();
         
-        // Self should still be UP with heartbeat 0
+        // Self should still be UP (not demoted to SUSPECT)
+        // updateMembershipState increments heartbeat, so 999 + 1 = 1000
         assertEquals(MembershipState.UP, membership.get("node1").getState());
-        assertEquals(999, membership.get("node1").getHeartbeat());
+        assertEquals(1000, membership.get("node1").getHeartbeat());
     }
 
     @Test
@@ -244,7 +247,7 @@ class GossipManagerTest {
         assertEquals(MembershipState.UP, stored.getState());
     }
     @Test
-    void testLoadingFromDatabaseMarksAsSuspect() {
+    void testLoadingFromDatabaseMarksAsLoadedFromDB() {
         // Pre-populate database with membership entries
         HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 3, 1);
         MembershipEntry entry2 = new MembershipEntry(node2, MembershipState.UP, 5);
@@ -255,9 +258,9 @@ class GossipManagerTest {
         
         Map<String, MembershipEntry> membership = gossipManager.getMembershipTable();
         
-        // node2 should be loaded as SUSPECT (not UP)
+        // node2 should be loaded as LOADED_FROM_DB (not UP or SUSPECT)
         assertTrue(membership.containsKey("node2"));
-        assertEquals(MembershipState.SUSPECT, membership.get("node2").getState());
+        assertEquals(MembershipState.LOADED_FROM_DB, membership.get("node2").getState());
     }
 
     @Test
@@ -345,8 +348,9 @@ class GossipManagerTest {
         MembershipEntry entry2 = new MembershipEntry(node2, MembershipState.DOWN, 5);
         gossipManager.addToMembershipTable("node2", entry2);
         
-        // Receive gossip from node2 (it's alive!)
-        gossipManager.handleIncomingGossip(new GossipMessage(new ArrayList<>()), "node2");
+        // Receive gossip from node2 with itself as UP (it's alive and sending gossip!)
+        MembershipEntry node2SelfEntry = new MembershipEntry(node2, MembershipState.UP, 10);
+        gossipManager.handleIncomingGossip(new GossipMessage(List.of(node2SelfEntry)), "node2");
         
         // Should be promoted to UP
         Map<String, MembershipEntry> membership = gossipManager.getMembershipTable();
@@ -463,9 +467,10 @@ class GossipManagerTest {
         assertEquals(MembershipState.SUSPECT, membership1.get("node2").getState());
         assertEquals(1, membership1.get("node2").getFailureCount());
 
-        // Two more failures should move SUSPECT -> DOWN (threshold = 3)
-        gossipManager.markNodeUnresponsive("node2");
-        gossipManager.markNodeUnresponsive("node2");
+        // SUSPECT nodes require 300 failures to go DOWN
+        for (int i = 0; i < 300; i++) {
+            gossipManager.markNodeUnresponsive("node2");
+        }
         Map<String, MembershipEntry> membership2 = gossipManager.getMembershipTable();
         assertEquals(MembershipState.DOWN, membership2.get("node2").getState());
         assertTrue(membership2.get("node2").getFailureCount() >= 3);
@@ -475,6 +480,9 @@ class GossipManagerTest {
     void testMarkNodeResponsiveResetsFailureAndPromotes() {
         List<HashRingNode> seedNodes = new ArrayList<>();
         gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
+        
+        // Set a mock ZMQ manager to avoid NPE
+        gossipManager.setZmqManager(new MockZeroMQManager());
 
         // Add node2 as SUSPECT with failures
         HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 3, 1);
@@ -505,6 +513,20 @@ class GossipManagerTest {
         Map<String, MembershipEntry> membership = gossipManager.getMembershipTable();
         assertEquals(MembershipState.UP, membership.get("node1").getState());
         assertEquals(0, membership.get("node1").getFailureCount());
+    }
+    
+    /**
+     * Mock ZeroMQManager for testing without actual network communication
+     */
+    private static class MockZeroMQManager extends sdle.shopping_list.network.ZeroMQManager {
+        public MockZeroMQManager() {
+            super(null, null, null, null);
+        }
+        
+        @Override
+        public void restoreHintedHandoff(String targetNodeId) {
+            // Do nothing - just a mock
+        }
     }
 
 }

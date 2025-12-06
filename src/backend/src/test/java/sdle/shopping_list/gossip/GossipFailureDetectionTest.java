@@ -2,11 +2,11 @@ package sdle.shopping_list.gossip;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.AfterEach;
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -51,10 +51,11 @@ class GossipFailureDetectionTest {
         Map<String, MembershipEntry> m1 = gossipManager.getMembershipTable();
         assertEquals(MembershipState.SUSPECT, m1.get("nodeA").getState());
         assertEquals(1, m1.get("nodeA").getFailureCount());
+        for (int i = 0; i < 300; i++) {
+            gossipManager.markNodeUnresponsive("nodeA");
+        }
 
-        // simulate 2 more failures -> DOWN
-        gossipManager.markNodeUnresponsive("nodeA");
-        gossipManager.markNodeUnresponsive("nodeA");
+        // SUSPECT requires 300 failures to go DOWN
         Map<String, MembershipEntry> m2 = gossipManager.getMembershipTable();
         assertEquals(MembershipState.DOWN, m2.get("nodeA").getState());
         assertTrue(m2.get("nodeA").getFailureCount() >= 3);
@@ -63,6 +64,8 @@ class GossipFailureDetectionTest {
     @Test
     void suspectRespondsThenRecovers() {
         gossipManager = new GossipManager(selfNode, db, hashRing, new ArrayList<>());
+        // Set a mock ZMQ manager to avoid NPE
+        gossipManager.setZmqManager(new MockZeroMQManager());
 
         HashRingNode nodeB = new HashRingNode("nodeB", "localhost", 8082, 3, 1);
         gossipManager.addToMembershipTable("nodeB", new MembershipEntry(nodeB, MembershipState.SUSPECT, 0));
@@ -78,5 +81,20 @@ class GossipFailureDetectionTest {
         Map<String, MembershipEntry> after = gossipManager.getMembershipTable();
         assertEquals(MembershipState.UP, after.get("nodeB").getState());
         assertEquals(0, after.get("nodeB").getFailureCount());
+    }
+
+        
+    /**
+     * Mock ZeroMQManager for testing without actual network communication
+     */
+    private static class MockZeroMQManager extends sdle.shopping_list.network.ZeroMQManager {
+        public MockZeroMQManager() {
+            super(null, null, null, null);
+        }
+        
+        @Override
+        public void restoreHintedHandoff(String targetNodeId) {
+            // Do nothing - just a mock
+        }
     }
 }
