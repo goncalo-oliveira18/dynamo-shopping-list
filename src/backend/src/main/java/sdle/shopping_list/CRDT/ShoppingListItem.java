@@ -1,5 +1,8 @@
 package sdle.shopping_list.CRDT;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.JsonCreator;
+
 import java.util.Objects;
 
 /**
@@ -12,42 +15,54 @@ import java.util.Objects;
  *
  * Each field is itself a CRDT and can be merged independently.
  */
-public class ShoppingListItem {
-    private final PNCounter<Integer> target;
-    private final PNCounter<Integer> acquired;
+public class ShoppingListItem implements Mergeable<ShoppingListItem> {
+
+    @JsonProperty("replicaId")
+    private Integer replicaId;
+    @JsonProperty("target")
+    private  PNCounter target;
+    @JsonProperty("acquired")
+    private  PNCounter acquired;
+    @JsonProperty("checked")
     private final LWWRegister<Boolean> checked;
+    @JsonProperty("itemType")
+    private final LWWRegister<ItemType> itemType;
 
-    public ShoppingListItem(int replicaId) {
-        this.target = new PNCounter<>(replicaId);
-        this.acquired = new PNCounter<>(replicaId);
-        this.checked = new LWWRegister<>(false);
-    }
-
-    // Copy constructor (useful for merge results)
-    public ShoppingListItem(PNCounter<Integer> target, PNCounter<Integer> acquired, LWWRegister<Boolean> checked) {
+    @JsonCreator
+    public ShoppingListItem(@JsonProperty("replicaId") Integer replicaId, @JsonProperty("target") PNCounter target, @JsonProperty("acquired")  PNCounter acquired, @JsonProperty("checked") LWWRegister<Boolean> checked, @JsonProperty("itemType") LWWRegister<ItemType> itemType) {
+        this.replicaId = replicaId;
         this.target = target;
         this.acquired = acquired;
         this.checked = checked;
+        this.itemType = itemType;
     }
 
-    /** Increase the target quantity */
+
+    public ShoppingListItem(Integer replicaId, ItemType itemType) {
+        this.replicaId = replicaId;
+        this.target = new PNCounter(replicaId);
+        this.acquired = new PNCounter(replicaId);
+        this.checked = new LWWRegister<>(false);
+        this.itemType = new LWWRegister<>(itemType);
+    }
+
+    public ShoppingListItem(Integer replicaId) {
+        this.replicaId = replicaId;
+        this.target = new PNCounter(replicaId);
+        this.acquired = new PNCounter(replicaId);
+        this.checked = new LWWRegister<>(false);
+        this.itemType = new LWWRegister<>(ItemType.QUANTITY);
+    }
+
+    /** Increase the target quantity
     public synchronized void incrementTarget(int amount) {
         target.increment(amount);
     }
+    */
 
     /** Decrease the target quantity */
-    public synchronized void decrementTarget(int amount) {
-        target.decrement(amount);
-    }
-
-    /** Increase the acquired quantity */
-    public synchronized void incrementAcquired(int amount) {
-        acquired.increment(amount);
-    }
-
-    /** Decrease the acquired quantity */
-    public synchronized void decrementAcquired(int amount) {
-        acquired.decrement(amount);
+    public synchronized void decrementTarget() {
+        target.decrement();
     }
 
     /** Mark the item as checked */
@@ -61,23 +76,37 @@ public class ShoppingListItem {
     }
 
     /** Merge another ShoppingListItem into this one */
+    @Override
     public synchronized void merge(ShoppingListItem other) {
         this.target.merge(other.target);
         this.acquired.merge(other.acquired);
         this.checked.merge(other.checked);
+        this.itemType.merge(other.itemType);
     }
 
     /** Getters for current values */
-    public int getTarget() {
-        return target.getValue();
+    public PNCounter getTarget() {
+        return target;
     }
 
-    public int getAcquired() {
-        return acquired.getValue();
+    public PNCounter getAcquired() {
+        return acquired;
     }
 
-    public boolean isChecked() {
-        return checked.getValue();
+    public LWWRegister<Boolean> isChecked() {
+        return checked;
+    }
+
+    public LWWRegister<ItemType> getItemType() {
+        return itemType;
+    }
+
+    public LWWRegister<Boolean> getChecked() {
+        return checked;
+    }
+
+    public Integer getReplicaId() {
+        return replicaId;
     }
 
     @Override
@@ -102,4 +131,10 @@ public class ShoppingListItem {
     public int hashCode() {
         return Objects.hash(target, acquired, checked);
     }
+
+    public enum ItemType {
+        CHECKBOX,
+        QUANTITY
+    }
+
 }

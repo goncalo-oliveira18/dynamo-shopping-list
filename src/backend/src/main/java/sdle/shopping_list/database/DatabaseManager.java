@@ -20,8 +20,10 @@ import org.rocksdb.RocksIterator;
  * Supports both application data and membership info (with prefixed keys).
  */
 public class DatabaseManager {
+
     private static final String MEMBERSHIP_PREFIX = "__membership__/";
     private static final String HANDOFF_PREFIX = "__handoff__/"; // Add handoff prefix
+
     private final RocksDB db;
 
     static {

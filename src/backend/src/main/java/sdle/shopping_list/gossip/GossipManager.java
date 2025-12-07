@@ -32,7 +32,7 @@ public class GossipManager {
     private ZeroMQManager zmqManager; // Add this field
 
     private static final int GOSSIP_FANOUT = 3; // Number of nodes to gossip with each round
-    private static final boolean GOSSIP_VERBOSE = true; // Enable verbose logging
+    private static final boolean GOSSIP_VERBOSE = false; // Enable verbose logging
 
     public GossipManager(HashRingNode selfNode, DatabaseManager db, HashRing hashRing, List<HashRingNode> seedNodes) {
         this.selfNode = selfNode;

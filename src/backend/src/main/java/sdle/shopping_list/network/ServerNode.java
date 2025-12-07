@@ -12,6 +12,7 @@ import java.util.concurrent.TimeUnit;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
+import sdle.shopping_list.CRDT.ShoppingList;
 import sdle.shopping_list.database.DatabaseManager;
 import sdle.shopping_list.gossip.GossipManager;
 import sdle.shopping_list.hashring.HashRing;
@@ -42,7 +43,9 @@ public class ServerNode {
         System.out.println("[INFO] Server running at port " + nodeInfo.getNodePort());
 
         // HTTP endpoints for client requests\
+
         server.createContext("/put", this::handlePut);
+
         server.createContext("/get", this::handleGet);
         // Debug endpoint: returns key hash, coordinator and replication list and performs GET
         server.createContext("/debug/getinfo", this::handleDebugGet);
@@ -75,71 +78,94 @@ public class ServerNode {
      *  - Implement quorum writes: require a configurable number of replicas to acknowledge the write before responding to the client.
      *  - Add versioning and conflict resolution (CRDTs) to handle concurrent writes and ensure consistency.
      */
+    // java
     private void handlePut(HttpExchange exchange) throws IOException {
         if (!exchange.getRequestMethod().equalsIgnoreCase("PUT")) {
             exchange.sendResponseHeaders(405, -1);
             return;
         }
 
-        String query = exchange.getRequestURI().getQuery();
-        String key = getQueryParam(query, "key");
+        try {
+            String query = exchange.getRequestURI().getQuery();
+            String key = getQueryParam(query, "key");
 
-        if (key == null) {
-            exchange.sendResponseHeaders(400, -1);
-            return;
-        }
+            if (key == null) {
+                exchange.sendResponseHeaders(400, -1);
+                return;
+            }
 
-        String json = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
-        if (json.isEmpty()) {
-            exchange.sendResponseHeaders(400, -1);
-            return;
-        }
+            String json = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            System.out.println("Received PUT for key=" + key + " json=" + json);
 
-        List<HashRingNode> preferenceList = clusterRing.getPreferenceList(key);
-        
-        // Check if I am in the preference list
-        boolean iAmInPreferenceList = preferenceList.stream()
-                .anyMatch(r -> r.getNodeId().equals(nodeInfo.getNodeId()));
-        
-        if (iAmInPreferenceList) {
-            // I can handle this write directly
-            System.out.println("[INFO] PUT received: key=" + key + ", value=" + json);
-            
-            // Store locally
-            db.put(key, json);
-            System.out.println("[INFO] Stored key locally: " + key);
-            
-            // Replicate asynchronously (only to UP nodes) via ZeroMQ
-            new Thread(() -> replicatePut(key, json)).start();
-            
-            sendResponse(exchange, "Stored key=" + key);
-            return;
-        }
-        
-        // I'm not in preference list - forward to nodes that are
-        // Try coordinator first (preferenceList[0]) (if UP), then fall back to other replicas
-        List<HashRingNode> upNodes = gossipManager.getUpNodes();
-        for (HashRingNode replica : preferenceList) {            
-            boolean isUp = upNodes.stream()
-                    .anyMatch(n -> n.getNodeId().equals(replica.getNodeId()));
-            
-            if (isUp) {
-                System.out.println("[INFO] Forwarding PUT for key=" + key + " to node=" + replica.getNodeId());
-                try {
-                    ForwardPutCommand cmd = new ForwardPutCommand(replica.getNodeId(), key, json);
-                    zmqManager.submitCommand(cmd);
-                    String result = cmd.getFuture().get(5, TimeUnit.SECONDS);
-                    sendResponse(exchange, result);
-                    return;
-                } catch (Exception e) {
-                    System.err.println("[WARN] Node " + replica.getNodeId() + " failed: " + e.getMessage());
-                    // Continue to next node in preference list
+            if (json.isEmpty()) {
+                exchange.sendResponseHeaders(400, -1);
+                return;
+            }
+
+            List<HashRingNode> preferenceList = clusterRing.getPreferenceList(key);
+
+            boolean iAmInPreferenceList = preferenceList.stream()
+                    .anyMatch(r -> r.getNodeId().equals(nodeInfo.getNodeId()));
+
+            if (iAmInPreferenceList) {
+                System.out.println("I am in preference list for key=" + key + ", storing locally.");
+                ShoppingList clientList = ShoppingList.fromJson(json);
+                System.out.println("[DEBUG] Merging incoming list: ");
+                String existingJson = db.get(key);
+                System.out.println("existingJson: " + existingJson);
+                System.out.println("[DEBUG] Existing JSON for key=" + key );
+                if (existingJson != null) {
+                    System.out.println("[DEBUG] Merging with existing list.");
+
+                    ShoppingList existingList = ShoppingList.fromJson(existingJson);
+                    existingList.merge(clientList);
+                    json = existingList.toJson();
+                    System.out.println("[DEBUG] Merged list");
+                } else {
+                    System.out.println("[DEBUG] No existing list, storing new list.");
+                    ShoppingList existingList = new ShoppingList(clientList.getId(), nodeInfo.getNodeId().hashCode());
+                    existingList.merge(clientList);
+                    json = existingList.toJson();
+                    System.out.println("[DEBUG] Stored new list");
+                }
+                db.put(key, json);
+                System.out.println("[INFO] PUT received: key=" + key + ", value=" + json);
+                System.out.println("[INFO] Stored key locally: " + key);
+
+                String finalJson = json;
+                new Thread(() -> replicatePut(key, finalJson)).start();
+
+                sendResponse(exchange, "Stored key=" + key);
+                return;
+            }
+
+            List<HashRingNode> upNodes = gossipManager.getUpNodes();
+            for (HashRingNode replica : preferenceList) {
+                boolean isUp = upNodes.stream()
+                        .anyMatch(n -> n.getNodeId().equals(replica.getNodeId()));
+
+                if (isUp) {
+                    System.out.println("[INFO] Forwarding PUT for key=" + key + " to node=" + replica.getNodeId());
+                    try {
+                        ForwardPutCommand cmd = new ForwardPutCommand(replica.getNodeId(), key, json);
+                        zmqManager.submitCommand(cmd);
+                        String result = cmd.getFuture().get(5, TimeUnit.SECONDS);
+                        sendResponse(exchange, result);
+                        return;
+                    } catch (Exception e) {
+                        System.err.println("[WARN] Node " + replica.getNodeId() + " failed: " + e.getMessage());
+                    }
                 }
             }
+
+            exchange.sendResponseHeaders(503, -1);
+        } catch (Exception e) {
+            System.err.println("[ERROR] handlePut: " + e.getMessage());
+            try {
+                exchange.sendResponseHeaders(500, -1);
+            } catch (IOException ignored) {
+            }
         }
-        
-        // All nodes in preference list failed
-        exchange.sendResponseHeaders(503, -1);
     }
 
     /**

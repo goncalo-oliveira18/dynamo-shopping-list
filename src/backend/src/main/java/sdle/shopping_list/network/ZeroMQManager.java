@@ -18,6 +18,7 @@ import org.zeromq.ZContext;
 import org.zeromq.ZMQ;
 import org.zeromq.ZMsg;
 
+import sdle.shopping_list.CRDT.ShoppingList;
 import sdle.shopping_list.database.DatabaseManager;
 import sdle.shopping_list.gossip.GossipManager;
 import sdle.shopping_list.gossip.GossipMessage;
@@ -72,32 +73,68 @@ public class ZeroMQManager {
         
         System.out.println("[ZMQ] Started on port " + (selfNode.getNodePort() + 1000));
     }
-    
+
+    // java
     private void reactorLoop() {
         ZMQ.Poller poller = context.createPoller(1);
         poller.register(router, ZMQ.Poller.POLLIN);
-        
-        while (running && !Thread.currentThread().isInterrupted()) {
-            poller.poll(100);
-            
-            if (poller.pollin(0)) {
-                handleIncomingMessage();
+
+        try {
+            while (running && !Thread.currentThread().isInterrupted()) {
+                try {
+                    poller.poll(100);
+
+                    if (poller.pollin(0)) {
+                        try {
+                            handleIncomingMessage();
+                        } catch (Exception e) {
+                            System.err.println("[ZMQ] Error handling incoming message: " + e.getMessage());
+                            e.printStackTrace();
+                            // continue loop to stay alive
+                        }
+                    }
+
+                    try {
+                        processCommandQueue();
+                    } catch (Exception e) {
+                        System.err.println("[ZMQ] Error processing command queue: " + e.getMessage());
+                        e.printStackTrace();
+                    }
+
+                    try {
+                        checkTimeouts();
+                    } catch (Exception e) {
+                        System.err.println("[ZMQ] Error checking timeouts: " + e.getMessage());
+                        e.printStackTrace();
+                    }
+
+                    if (System.currentTimeMillis() - lastGossipTime >= GOSSIP_INTERVAL_MS) {
+                        try {
+                            performGossipRound();
+                        } catch (Exception e) {
+                            System.err.println("[ZMQ] Error performing gossip round: " + e.getMessage());
+                            e.printStackTrace();
+                        }
+                        lastGossipTime = System.currentTimeMillis();
+                    }
+                } catch (RuntimeException e) {
+                    System.err.println("[ZMQ] Reactor loop runtime error: " + e.getMessage());
+                    e.printStackTrace();
+                    // avoid tight loop on repeated runtime failures
+                    try {
+                        Thread.sleep(100);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
             }
-            
-            processCommandQueue();
-            checkTimeouts();
-            
-            if (System.currentTimeMillis() - lastGossipTime >= GOSSIP_INTERVAL_MS) {
-                performGossipRound();
-                //System.out.println("[ZMQ] Performed gossip round");
-                lastGossipTime = System.currentTimeMillis();
-            }
+        } finally {
+            cleanup();
         }
-        
-        cleanup();
     }
+
     
-    private void handleIncomingMessage() {
+    private void handleIncomingMessage() throws Exception {
         ZMsg msg = ZMsg.recvMsg(router);
         if (msg == null) return;
         
@@ -174,12 +211,24 @@ public class ZeroMQManager {
         }
     }
     
-    private void handlePutReplica(String senderId, ZMsg msg) {
+    private void handlePutReplica(String senderId, ZMsg msg) throws Exception {
         String key = msg.popString();
         String value = msg.popString();
         // Extract requestId (the sendeer sends the request as [key, value, requestId])
         String requestId = msg.popString();
 
+        ShoppingList clientList = ShoppingList.fromJson(value);
+        String existingJson = db.get(key);
+        if (existingJson != null) {
+            ShoppingList existingList = ShoppingList.fromJson(existingJson);
+            existingList.merge(clientList);
+            value = existingList.toJson();
+        }else{
+            ShoppingList existingList = new ShoppingList(clientList.getId(),selfNode.getNodeId().hashCode());
+            existingList.merge(clientList);
+            value = existingList.toJson();
+        }
+        
         db.put(key, value);
         System.out.println("[ZMQ] Replica PUT stored key=" + key);
         // Send ACK with requestId
@@ -190,6 +239,7 @@ public class ZeroMQManager {
     private void handlePutReplicaAck(String senderId, ZMsg msg) {
         String requestId = msg.popString();
         PendingRequest req = pendingRequests.get(requestId);
+        
         if (req != null) {
             req.addAck();
             System.out.println("[ZMQ] Updated pending request for requestId=" + requestId);
@@ -391,12 +441,23 @@ public class ZeroMQManager {
         }
     }
     
-    private void handleForwardPut(String senderId, ZMsg msg) {
+    private void handleForwardPut(String senderId, ZMsg msg) throws Exception {
         String key = msg.popString();
         String value = msg.popString();
         String requestId = msg.popString();
         
         System.out.println("[ZMQ] Received forwarded PUT for key=" + key);
+        ShoppingList clientList = ShoppingList.fromJson(value);
+        String existingJson = db.get(key);
+        if (existingJson != null) {
+            ShoppingList existingList = ShoppingList.fromJson(existingJson);
+            existingList.merge(clientList);
+            value = existingList.toJson();
+        }else{
+            ShoppingList existingList = new ShoppingList(clientList.getId(),selfNode.getNodeId().hashCode());
+            existingList.merge(clientList);
+            value = existingList.toJson();
+        }
         
         // Store locally (I am in the preference list)
         db.put(key, value);

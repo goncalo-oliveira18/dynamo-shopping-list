@@ -10,8 +10,10 @@ import sdle.shopping_list.hashring.hasher.MD5NodeHasher;
 import sdle.shopping_list.hashring.hasher.NodeHasher;
 
 public class HashRing {
+
     private List<HashRingNode> nodeList = new ArrayList<>();
     private TreeMap<Integer, HashRingNode> ring = new TreeMap<>();
+
     private NodeHasher hasher = new MD5NodeHasher();
     private int replicationFactor = 3; // Number of nodes in the preference list
 
@@ -130,24 +132,7 @@ public class HashRing {
         this.replicationFactor = replicationFactor;
     }
 
-    /**
-     * Return the subset of given keys for which the specified nodeId is the coordinator.
-     * For each key compute its hash and directly lookup the ring entry
-     * O(m log n).
-     * Not used currently...
-     */
-    public synchronized List<String> getCoordinatorKeysForNode(String nodeId, List<String> keys) {
-        List<String> coordinatorKeys = new ArrayList<>();
-        if (ring.isEmpty() || keys == null || keys.isEmpty()) return coordinatorKeys;
-
-        for (String key : keys) {
-            int hash = hasher.computeHash(key);
-            var entry = ring.ceilingEntry(hash);
-            if (entry == null) entry = ring.firstEntry();
-            if (entry != null && nodeId.equals(entry.getValue().getNodeId())) {
-                coordinatorKeys.add(key);
-            }
-        }
-        return coordinatorKeys;
+    public List<HashRingNode> getNodes() {
+        return new ArrayList<>(nodeList);
     }
 }

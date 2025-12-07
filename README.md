@@ -12,18 +12,13 @@
 ./gradlew run --args="node4 8004"
 ```
 
-Right now you are passing the state explicitly
-
-## Update example
-
 ```
 curl -X PUT "http://127.0.0.1:8000/put?key=apple" -d '{"price": 1.99, "stock": 100}' -H "Content-Type: application/json"
 ```
-
-## Get example
-
+## Example
 ```
-curl "http://127.0.0.1:8000/get?key=apple"
+curl -X PUT "http://127.0.0.1:6000/put?key=test" -d '{"value":"world"}' -H "Content-Type: application/json"
+curl "http://127.0.0.1:6000/get?key=test"
 ```
 
 Here is the updated README section including the **failure-based transition logic** in a clean, consistent way, without changing your LEAVING behavior.
