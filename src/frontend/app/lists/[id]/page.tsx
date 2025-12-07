@@ -220,7 +220,9 @@ export default function ShoppingListPage() {
                         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
                           {isCheckbox ? (
                             <span
-                              className={`text-sm font-medium ${checked ? "text-emerald-500" : "text-muted-foreground"}`}
+                              className={`text-sm font-medium ${
+                                checked ? "text-emerald-500" : "text-amber-500"
+                              }`}
                             >
                               {checked ? "Completed" : "Pending"}
                             </span>
