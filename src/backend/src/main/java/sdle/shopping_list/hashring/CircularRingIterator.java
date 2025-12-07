@@ -1,19 +1,19 @@
 package sdle.shopping_list.hashring;
 
-import sdle.shopping_list.nodes.info.HashRingNodeInfo;
+import sdle.shopping_list.hashring.HashRingNode;
 
 import java.util.Iterator;
 import java.util.NoSuchElementException;
 import java.util.TreeMap;
 
 
-public class CircularRingIterator implements Iterator<HashRingNodeInfo> {
+public class CircularRingIterator implements Iterator<HashRingNode> {
 
-    private Iterator<HashRingNodeInfo> tail;
-    private Iterator<HashRingNodeInfo> head;
+    private Iterator<HashRingNode> tail;
+    private Iterator<HashRingNode> head;
     private boolean usingTail = true;
 
-    public CircularRingIterator(TreeMap<Integer, HashRingNodeInfo> ring, int startHash) {
+    public CircularRingIterator(TreeMap<Integer, HashRingNode> ring, int startHash) {
         this.tail = ring.tailMap(startHash).values().iterator();
         this.head = ring.headMap(startHash).values().iterator();
     }
@@ -24,7 +24,7 @@ public class CircularRingIterator implements Iterator<HashRingNodeInfo> {
     }
 
     @Override
-    public HashRingNodeInfo next() {
+    public HashRingNode next() {
         if (usingTail) {
             if (tail.hasNext()) return tail.next();
             usingTail = false;

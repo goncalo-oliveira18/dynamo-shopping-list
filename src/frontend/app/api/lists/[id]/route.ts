@@ -1,4 +1,4 @@
-const BACKEND_URL = process.env.NEXT_PUBLIC_CRDT_SERVER?.trim() || "http://localhost:5001"
+const BACKEND_URL = process.env.NEXT_PUBLIC_CRDT_SERVER?.trim() || "http://localhost:8001"
 
 async function proxyRequest(method: string, id: string, body?: string) {
   const targetUrl = `${BACKEND_URL}/${method === "GET" ? "get" : "put"}?key=${encodeURIComponent(id)}`
