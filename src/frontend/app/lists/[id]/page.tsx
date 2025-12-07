@@ -42,7 +42,13 @@ export default function ShoppingListPage() {
     return list.getShoppingListItems().getAll()
   }, [list])
 
-  const items = useMemo(() => Array.from(itemsMap.entries()), [itemsMap])
+  const items = useMemo(
+    () =>
+      Array.from(itemsMap.entries()).sort(([aId], [bId]) =>
+        aId.localeCompare(bId, undefined, { sensitivity: "base", numeric: true })
+      ),
+    [itemsMap],
+  )
 
   const mutateItem = useCallback(
     (id: string, mutator: (item: ShoppingListItem) => void) => {
@@ -54,6 +60,21 @@ export default function ShoppingListPage() {
     },
     [updateList],
   )
+
+  const applyTargetUpdate = useCallback((item: ShoppingListItem, desiredTarget: number) => {
+    const normalizedTarget = Math.max(1, Math.floor(desiredTarget))
+    const currentTarget = item.getTargetValue()
+    if (normalizedTarget === currentTarget) return
+    if (normalizedTarget > currentTarget) {
+      item.incrementTarget(normalizedTarget - currentTarget)
+    } else {
+      item.decrementTarget(currentTarget - normalizedTarget)
+      const currentAcquired = item.getAcquiredValue()
+      if (currentAcquired > normalizedTarget) {
+        item.decrementAcquired(currentAcquired - normalizedTarget)
+      }
+    }
+  }, [])
 
   const handleAddItem = (e: React.FormEvent) => {
     e.preventDefault()
@@ -100,28 +121,31 @@ export default function ShoppingListPage() {
     })
   }
 
+  const adjustTargetQuantity = useCallback(
+    (id: string, delta: number) => {
+      mutateItem(id, (item) => {
+        const currentTarget = item.getTargetValue()
+        const nextTarget = Math.max(1, currentTarget + delta)
+        applyTargetUpdate(item, nextTarget)
+      })
+    },
+    [applyTargetUpdate, mutateItem],
+  )
+
+  const handleTargetIncrement = useCallback((id: string) => {
+    adjustTargetQuantity(id, 1)
+  }, [adjustTargetQuantity])
+
+  const handleTargetDecrement = useCallback((id: string) => {
+    adjustTargetQuantity(id, -1)
+  }, [adjustTargetQuantity])
+
   const handleToggleChecked = (id: string, checked: boolean) => {
     mutateItem(id, (item) => {
       if (checked) {
         item.check()
       } else {
         item.uncheck()
-      }
-    })
-  }
-
-  const handleTargetChange = (id: string, newTarget: number) => {
-    if (Number.isNaN(newTarget) || newTarget < 1) return
-    mutateItem(id, (item) => {
-      const currentTarget = item.getTargetValue()
-      if (newTarget > currentTarget) {
-        item.incrementTarget(newTarget - currentTarget)
-      } else if (newTarget < currentTarget) {
-        item.decrementTarget(currentTarget - newTarget)
-      }
-      const currentAcquired = item.getAcquiredValue()
-      if (currentAcquired > newTarget) {
-        item.decrementAcquired(currentAcquired - newTarget)
       }
     })
   }
@@ -169,67 +193,112 @@ export default function ShoppingListPage() {
                   const acquired = item.getAcquiredValue()
                   const target = item.getTargetValue()
                   const checked = item.isCheckedValue()
+                  const isQuantityComplete = !isCheckbox && target > 0 && acquired >= target
                   return (
-                    <li key={id} className="flex items-center gap-3 p-3 rounded-lg border bg-card">
-                      {isCheckbox ? (
-                      <>
-                        <Checkbox
-                          checked={checked}
-                          onCheckedChange={(next) => handleToggleChecked(id, next === true)}
-                          aria-label={`Mark ${id} as complete`}
-                        />
-                        <span
-                          className={`flex-1 ${checked ? "line-through text-muted-foreground" : "text-foreground"}`}
-                        >
-                          {id}
-                        </span>
-                      </>
-                    ) : (
-                      <>
-                        <span className="flex-1 text-foreground">{id}</span>
-                        <div className="flex items-center gap-2">
-                          <Button
-                            variant="outline"
-                            size="icon"
-                            onClick={() => handleDecrement(id)}
-                            disabled={acquired === 0}
-                            className="h-8 w-8"
+                    <li key={id} className="rounded-lg border bg-card p-4">
+                      <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+                        <div className="flex items-center gap-3 min-w-0">
+                          {isCheckbox ? (
+                            <Checkbox
+                              checked={checked}
+                              onCheckedChange={(next) => handleToggleChecked(id, next === true)}
+                              aria-label={`Mark ${id} as complete`}
+                            />
+                          ) : (
+                            <div className="w-5" />
+                          )}
+                          <span
+                            className={`flex-1 truncate text-base font-medium ${
+                              checked || isQuantityComplete
+                                ? "text-muted-foreground line-through"
+                                : "text-foreground"
+                            }`}
                           >
-                            <Minus className="h-3 w-3" />
-                          </Button>
-                          <span className="text-sm font-medium min-w-12 text-center">
-                            {acquired}/{target}
+                            {id}
                           </span>
+                        </div>
+                        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
+                          {isCheckbox ? (
+                            <span
+                              className={`text-sm font-medium ${checked ? "text-emerald-500" : "text-muted-foreground"}`}
+                            >
+                              {checked ? "Completed" : "Pending"}
+                            </span>
+                          ) : (
+                            <>
+                              <div className="flex items-center gap-2">
+                                <Button
+                                  variant="outline"
+                                  size="icon"
+                                  onClick={() => handleDecrement(id)}
+                                  disabled={acquired === 0}
+                                  className="h-8 w-8"
+                                  aria-label={`Decrease acquired for ${id}`}
+                                >
+                                  <Minus className="h-3 w-3" />
+                                </Button>
+                                <div className="min-w-16 text-center text-sm font-semibold">
+                                  {acquired}/{target}
+                                </div>
+                                <Button
+                                  variant="outline"
+                                  size="icon"
+                                  onClick={() => handleIncrement(id)}
+                                  disabled={acquired === target}
+                                  className="h-8 w-8"
+                                  aria-label={`Increase acquired for ${id}`}
+                                >
+                                  <Plus className="h-3 w-3" />
+                                </Button>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <Button
+                                  variant="outline"
+                                  size="icon"
+                                  onClick={() => handleTargetDecrement(id)}
+                                  disabled={target <= 1}
+                                  className="h-8 w-8"
+                                  aria-label={`Decrease target for ${id}`}
+                                >
+                                  <Minus className="h-3 w-3" />
+                                </Button>
+                                <div className="min-w-16 text-center text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                                  Target {target}
+                                </div>
+                                <Button
+                                  variant="outline"
+                                  size="icon"
+                                  onClick={() => handleTargetIncrement(id)}
+                                  className="h-8 w-8"
+                                  aria-label={`Increase target for ${id}`}
+                                >
+                                  <Plus className="h-3 w-3" />
+                                </Button>
+                              </div>
+                              <span
+                                className={`text-sm font-medium ${
+                                  isQuantityComplete ? "text-emerald-500" : "text-amber-500"
+                                }`}
+                              >
+                                {isQuantityComplete
+                                  ? "Completed"
+                                  : `${Math.max(0, target - acquired)} remaining`}
+                              </span>
+                            </>
+                          )}
                           <Button
-                            variant="outline"
+                            variant="ghost"
                             size="icon"
-                            onClick={() => handleIncrement(id)}
-                            disabled={acquired === target}
-                            className="h-8 w-8"
+                            onClick={() => handleRemoveItem(id)}
+                            aria-label={`Remove ${id}`}
                           >
-                            <Plus className="h-3 w-3" />
+                            <Trash2 className="h-4 w-4 text-muted-foreground hover:text-destructive" />
                           </Button>
                         </div>
-                        <Input
-                          type="number"
-                          min="1"
-                          value={target}
-                          onChange={(e) => handleTargetChange(id, Number.parseInt(e.target.value, 10) || 1)}
-                          className="w-16 h-8 text-center text-sm"
-                          aria-label={`Target quantity for ${id}`}
-                        />
-                      </>
-                    )}
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      onClick={() => handleRemoveItem(id)}
-                      aria-label={`Remove ${id}`}
-                    >
-                      <Trash2 className="h-4 w-4 text-muted-foreground hover:text-destructive" />
-                    </Button>
-                  </li>
-                )})}
+                      </div>
+                    </li>
+                  )
+                })}
               </ul>
             )}
 

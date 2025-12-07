@@ -3,7 +3,7 @@ import { ShoppingList } from "../lib/crdts/ShoppingList.js"
 import { loadListSnapshot, saveListSnapshot } from "../lib/storage/shoppingListStore"
 
 const API_BASE = "/api/lists"
-const SYNC_INTERVAL_MS = 8000
+const SYNC_INTERVAL_MS = 5000
 
 export function useShoppingList(listId: string, replicaId: number) {
   const [list, setList] = useState(() => new ShoppingList(listId, replicaId))
