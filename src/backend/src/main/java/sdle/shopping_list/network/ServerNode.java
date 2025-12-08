@@ -4,9 +4,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 import com.sun.net.httpserver.HttpExchange;
@@ -133,7 +131,8 @@ public class ServerNode {
                 System.out.println("[INFO] Stored key locally: " + key);
 
                 String finalJson = json;
-                new Thread(() -> replicatePut(key, finalJson)).start();
+                // Delegate to ZeroMQManager which handles all the replication logic
+                new Thread(() -> zmqManager.replicateToPreferenceList(key, finalJson, null, null)).start();
 
                 sendResponse(exchange, "Stored key=" + key);
                 return;
@@ -273,55 +272,6 @@ public class ServerNode {
         // Gather responses, merge with CRDT logic, perform read repair
         
         return localValue;
-    }
-
-    /**
-     * Replicates PUT to all UP nodes in preference list using ZeroMQ.
-     *
-     * Current behaviour:
-     * - For each replica in the preference list:
-     *     - If the replica is UP, sends a PUT_REPLICA request via ZeroMQ and tracks the ACK (with a 2 second timeout).
-     *     - If the replica is DOWN, finds a surrogate node (the next UP node in the ring) and sends a HintedHandoffCommand to it.
-     *         - Hinted handoff is fire-and-forget; no ACK is tracked for these.
-     * - If any of the PUT_REPLICA requests fail (timeout or error), logs an error after 2 seconds.
-     * - Hinted handoff ACKs are not used for quorum or error tracking.
-     *
-     * TODOs:
-     * - Consider using hinted handoff ACKs for monitoring, but not for quorum.
-     */
-    private void replicatePut(String key, String json) {
-        List<HashRingNode> replicas = clusterRing.getPreferenceList(key);
-        List<HashRingNode> upNodes = gossipManager.getUpNodes();
-
-        int writeQuorum = (clusterRing.getReplicationFactor() / 2) + 1;
-        List<CompletableFuture<String>> futures = new ArrayList<>();
-
-        for (HashRingNode replica : replicas) {
-            if (replica.getNodeId().equals(nodeInfo.getNodeId())) {
-                continue; // skip self
-            }
-            boolean isUp = upNodes.stream()
-                    .anyMatch(n -> n.getNodeId().equals(replica.getNodeId()));
-            if (!isUp) {
-                HashRingNode surrogate = zmqManager.findSurrogateNode(replica);
-                if (surrogate != null) {
-                    System.out.println("[HANDOFF] Replica " + replica.getNodeId() + " is DOWN. Using surrogate " + surrogate.getNodeId());
-                    zmqManager.submitCommand(new HintedHandoffCommand(surrogate.getNodeId(), replica.getNodeId(), key, json));
-                }
-                continue;
-            }
-
-            CompletableFuture<String> future = zmqManager.sendPutReplica(replica.getNodeId(), key, json);
-            futures.add(future);
-        }
-        // If any of the replicas fail, we log an error after timeout
-        // (HintedHandoffCommands are fire-and-forget, so we don't track their completion here)
-        CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new))
-                .orTimeout(2, TimeUnit.SECONDS)
-                .exceptionally(ex -> {
-                    System.err.println("[ERROR] Replication failed for key=" + key);
-                    return null;
-                });
     }
 
     /**
