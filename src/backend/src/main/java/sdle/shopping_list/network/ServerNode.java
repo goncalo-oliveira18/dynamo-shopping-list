@@ -80,6 +80,13 @@ public class ServerNode {
      */
     // java
     private void handlePut(HttpExchange exchange) throws IOException {
+        addCorsHeaders(exchange);
+
+        if (exchange.getRequestMethod().equalsIgnoreCase("OPTIONS")) {
+            exchange.sendResponseHeaders(204, -1);
+            return;
+        }
+
         if (!exchange.getRequestMethod().equalsIgnoreCase("PUT")) {
             exchange.sendResponseHeaders(405, -1);
             return;
@@ -192,6 +199,13 @@ public class ServerNode {
      *    back to outdated replicas to ensure eventual consistency.
      */
     private void handleGet(HttpExchange exchange) throws IOException {
+        addCorsHeaders(exchange);
+
+        if (exchange.getRequestMethod().equalsIgnoreCase("OPTIONS")) {
+            exchange.sendResponseHeaders(204, -1);
+            return;
+        }
+
         if (!exchange.getRequestMethod().equalsIgnoreCase("GET")) {
             exchange.sendResponseHeaders(405, -1);
             return;
@@ -338,10 +352,20 @@ public class ServerNode {
      * Utility: send response
      */
     private void sendResponse(HttpExchange exchange, String response) throws IOException {
+        addCorsHeaders(exchange);
         exchange.sendResponseHeaders(200, response.getBytes().length);
         try (OutputStream os = exchange.getResponseBody()) {
             os.write(response.getBytes());
         }
+    }
+
+    /**
+     * Utility: apply permissive CORS headers for browser clients
+     */
+    private void addCorsHeaders(HttpExchange exchange) {
+        exchange.getResponseHeaders().set("Access-Control-Allow-Origin", "*");
+        exchange.getResponseHeaders().set("Access-Control-Allow-Headers", "Content-Type");
+        exchange.getResponseHeaders().set("Access-Control-Allow-Methods", "GET, PUT, OPTIONS");
     }
 
     /**

@@ -2,7 +2,7 @@ import { useEffect, useState, useCallback, useRef } from "react"
 import { ShoppingList } from "../lib/crdts/ShoppingList.js"
 import { loadListSnapshot, saveListSnapshot } from "../lib/storage/shoppingListStore"
 
-const API_BASE = "/api/lists"
+const BACKEND_BASE = (process.env.NEXT_PUBLIC_CRDT_SERVER ?? "http://localhost:8001").trim()
 const SYNC_INTERVAL_MS = 5000
 
 export function useShoppingList(listId: string, replicaId: number) {
@@ -31,7 +31,7 @@ export function useShoppingList(listId: string, replicaId: number) {
     console.log("snapshot sent to server:", snapshot.toSerializable())
     if (!listId) return
     try {
-      await fetch(`${API_BASE}/${listId}`, {
+      await fetch(`${BACKEND_BASE}/put?key=${encodeURIComponent(listId)}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(snapshot.toSerializable()),
@@ -71,7 +71,7 @@ export function useShoppingList(listId: string, replicaId: number) {
   const pullFromServer = useCallback(async () => {
     if (!listId) return null
     try {
-      const res = await fetch(`${API_BASE}/${listId}`, { cache: "no-store" })
+      const res = await fetch(`${BACKEND_BASE}/get?key=${encodeURIComponent(listId)}`, { cache: "no-store" })
       if (!res.ok) return null
       return res.json()
     } catch (error) {
