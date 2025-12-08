@@ -10,9 +10,9 @@ import {
 } from "../lib/storage/shoppingListStore"
 
 const DEFAULT_SAFE_NODES = [
+  "http://localhost:8000",
   "http://localhost:8001",
   "http://localhost:8002",
-  "http://localhost:8003",
 ]
 
 // Per-list coordinator cache (in-memory). Updated from response headers.
