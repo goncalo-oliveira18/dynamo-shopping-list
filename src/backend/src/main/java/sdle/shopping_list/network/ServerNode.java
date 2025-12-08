@@ -99,6 +99,8 @@ public class ServerNode {
                 return;
             }
 
+            addCoordinatorHeader(exchange, key);
+
             String json = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
             System.out.println("Received PUT for key=" + key + " json=" + json);
 
@@ -217,6 +219,7 @@ public class ServerNode {
             exchange.sendResponseHeaders(400, -1);
             return;
         }
+        addCoordinatorHeader(exchange, key);
         List<HashRingNode> preferenceList = clusterRing.getPreferenceList(key);
         
         // Check if I am in the preference list
@@ -316,6 +319,18 @@ public class ServerNode {
         exchange.getResponseHeaders().set("Access-Control-Allow-Origin", "*");
         exchange.getResponseHeaders().set("Access-Control-Allow-Headers", "Content-Type");
         exchange.getResponseHeaders().set("Access-Control-Allow-Methods", "GET, PUT, OPTIONS");
+        exchange.getResponseHeaders().set("Access-Control-Expose-Headers", "X-Coordinator-Address, X-Coordinator-Port");
+    }
+
+    /**
+     * Utility: include coordinator info so clients can route directly next time
+     */
+    private void addCoordinatorHeader(HttpExchange exchange, String key) {
+        HashRingNode coordinator = clusterRing.getCoordinator(key);
+        if (coordinator != null) {
+            exchange.getResponseHeaders().set("X-Coordinator-Address", coordinator.getNodeAddress());
+            exchange.getResponseHeaders().set("X-Coordinator-Port", String.valueOf(coordinator.getNodePort()));
+        }
     }
 
     /**

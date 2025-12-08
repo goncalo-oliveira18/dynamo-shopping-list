@@ -1,9 +1,60 @@
 import { useEffect, useState, useCallback, useRef } from "react"
 import { ShoppingList } from "../lib/crdts/ShoppingList.js"
-import { loadListSnapshot, saveListSnapshot } from "../lib/storage/shoppingListStore"
+import { loadCoordinatorHint, loadListSnapshot, saveCoordinatorHint, saveListSnapshot } from "../lib/storage/shoppingListStore"
 
-const BACKEND_BASE = (process.env.NEXT_PUBLIC_CRDT_SERVER ?? "http://localhost:8001").trim()
+const SAFE_NODES = [
+  "http://localhost:8001",
+  "http://localhost:8002",
+  "http://localhost:8003",
+]
+
+// Per-list coordinator cache (in-memory). Updated from response headers.
+const coordinatorCache = new Map<string, string>()
 const SYNC_INTERVAL_MS = 5000
+
+async function fetchWithRouting(listId: string, path: string, init?: RequestInit) {
+  const candidates = [] as string[]
+  let cached = coordinatorCache.get(listId)
+
+  if (!cached) {
+    try {
+      const persisted = await loadCoordinatorHint(listId)
+      if (persisted) {
+        cached = persisted
+        coordinatorCache.set(listId, persisted)
+      }
+    } catch (err) {
+      console.warn("Failed to load coordinator hint", err)
+    }
+  }
+
+  if (cached) candidates.push(cached)
+  for (const node of SAFE_NODES) {
+    if (!candidates.includes(node)) candidates.push(node)
+  }
+
+  let lastError: unknown = null
+  for (const base of candidates) {
+    try {
+      const res = await fetch(`${base}${path}`, init)
+      const addr = res.headers.get("X-Coordinator-Address")?.trim()
+      const port = res.headers.get("X-Coordinator-Port")?.trim()
+      if (addr && port) {
+        const nextCoord = `http://${addr}:${port}`
+        coordinatorCache.set(listId, nextCoord)
+        void saveCoordinatorHint(listId, nextCoord)
+      }
+      if (!res.ok) {
+        lastError = new Error(`HTTP ${res.status}`)
+        continue
+      }
+      return res
+    } catch (err) {
+      lastError = err
+    }
+  }
+  throw lastError ?? new Error("All nodes failed")
+}
 
 export function useShoppingList(listId: string, replicaId: number) {
   const [list, setList] = useState(() => new ShoppingList(listId, replicaId))
@@ -31,7 +82,7 @@ export function useShoppingList(listId: string, replicaId: number) {
     console.log("snapshot sent to server:", snapshot.toSerializable())
     if (!listId) return
     try {
-      await fetch(`${BACKEND_BASE}/put?key=${encodeURIComponent(listId)}`, {
+      await fetchWithRouting(listId, `/put?key=${encodeURIComponent(listId)}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(snapshot.toSerializable()),
@@ -71,7 +122,7 @@ export function useShoppingList(listId: string, replicaId: number) {
   const pullFromServer = useCallback(async () => {
     if (!listId) return null
     try {
-      const res = await fetch(`${BACKEND_BASE}/get?key=${encodeURIComponent(listId)}`, { cache: "no-store" })
+      const res = await fetchWithRouting(listId, `/get?key=${encodeURIComponent(listId)}`, { cache: "no-store" })
       if (!res.ok) return null
       return res.json()
     } catch (error) {

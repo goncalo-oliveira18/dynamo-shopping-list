@@ -1,10 +1,12 @@
 const DB_NAME = "sdle-shopping-lists"
 const STORE_NAME = "lists"
 const DB_VERSION = 1
+const COORD_PREFIX = "coord:"
 
 export type ShoppingListSnapshot = Record<string, unknown>
 
 const memoryStore = new Map<string, ShoppingListSnapshot>()
+const memoryCoord = new Map<string, string>()
 
 const canUseIndexedDB = () => typeof window !== "undefined" && "indexedDB" in window
 
@@ -67,6 +69,7 @@ export async function deleteListSnapshot(id: string): Promise<void> {
   if (!id) return
   if (!canUseIndexedDB()) {
     memoryStore.delete(id)
+    memoryCoord.delete(id)
     return
   }
   const db = await getDb()
@@ -104,5 +107,40 @@ export async function listListSnapshots(): Promise<StoredListRecord[]> {
       }
     }
     request.onerror = () => reject(request.error ?? new Error("Failed to list snapshots"))
+  })
+}
+
+// Coordinator hint helpers (persisted per list)
+export async function saveCoordinatorHint(id: string, baseUrl: string): Promise<void> {
+  if (!id || !baseUrl) return
+  if (!canUseIndexedDB()) {
+    memoryCoord.set(id, baseUrl)
+    return
+  }
+  const db = await getDb()
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, "readwrite")
+    const store = tx.objectStore(STORE_NAME)
+    const request = store.put(baseUrl, `${COORD_PREFIX}${id}`)
+    request.onsuccess = () => resolve()
+    request.onerror = () => reject(request.error ?? new Error("Failed to save coordinator"))
+  })
+}
+
+export async function loadCoordinatorHint(id: string): Promise<string | null> {
+  if (!id) return null
+  if (!canUseIndexedDB()) {
+    return memoryCoord.get(id) ?? null
+  }
+  const db = await getDb()
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, "readonly")
+    const store = tx.objectStore(STORE_NAME)
+    const request = store.get(`${COORD_PREFIX}${id}`)
+    request.onsuccess = () => {
+      const value = request.result as string | undefined
+      resolve(value ?? null)
+    }
+    request.onerror = () => reject(request.error ?? new Error("Failed to load coordinator"))
   })
 }
