@@ -1,8 +1,15 @@
 import { useEffect, useState, useCallback, useRef } from "react"
 import { ShoppingList } from "../lib/crdts/ShoppingList.js"
-import { loadCoordinatorHint, loadListSnapshot, saveCoordinatorHint, saveListSnapshot } from "../lib/storage/shoppingListStore"
+import {
+  loadCoordinatorHint,
+  loadListSnapshot,
+  loadSafeNodes,
+  saveCoordinatorHint,
+  saveListSnapshot,
+  saveSafeNodes,
+} from "../lib/storage/shoppingListStore"
 
-const SAFE_NODES = [
+const DEFAULT_SAFE_NODES = [
   "http://localhost:8001",
   "http://localhost:8002",
   "http://localhost:8003",
@@ -11,8 +18,62 @@ const SAFE_NODES = [
 // Per-list coordinator cache (in-memory). Updated from response headers.
 const coordinatorCache = new Map<string, string>()
 const SYNC_INTERVAL_MS = 5000
+const SAFE_REFRESH_MS = 5 * 60 * 1000
+
+let safeNodesCache = [...DEFAULT_SAFE_NODES]
+let safeNodesLoaded = false
+let safeNodesLoadPromise: Promise<void> | null = null
+
+async function ensureSafeNodesLoaded() {
+  if (safeNodesLoaded) return
+  if (!safeNodesLoadPromise) {
+    safeNodesLoadPromise = (async () => {
+      try {
+        const saved = await loadSafeNodes()
+        if (saved.length > 0) {
+          safeNodesCache = saved.slice(0, 3)
+        }
+      } catch (err) {
+        console.warn("Failed to load safe nodes", err)
+      } finally {
+        safeNodesLoaded = true
+      }
+    })()
+  }
+  await safeNodesLoadPromise
+}
+
+async function refreshSafeNodes(listId: string) {
+  await ensureSafeNodesLoaded()
+  const candidates = [] as string[]
+  const cached = coordinatorCache.get(listId)
+  if (cached) candidates.push(cached)
+  for (const node of safeNodesCache.slice(0, 3)) {
+    if (!candidates.includes(node)) candidates.push(node)
+  }
+  for (const base of candidates) {
+    try {
+      const res = await fetch(`${base}/nodes/healthy`, { cache: "no-store" })
+      if (!res.ok) continue
+      const data = (await res.json()) as Array<{ host?: string; port?: number }>
+      const next = data
+        .map(n => (n.host && n.port ? `http://${n.host}:${n.port}` : null))
+        .filter((v): v is string => Boolean(v))
+      if (next.length > 0) {
+        // Deduplicate and trim to at most 3
+        const dedup = Array.from(new Set(next)).slice(0, 3)
+        safeNodesCache = dedup
+        void saveSafeNodes(safeNodesCache)
+        return
+      }
+    } catch (err) {
+      // ignore and try next
+    }
+  }
+}
 
 async function fetchWithRouting(listId: string, path: string, init?: RequestInit) {
+  await ensureSafeNodesLoaded()
   const candidates = [] as string[]
   let cached = coordinatorCache.get(listId)
 
@@ -29,7 +90,7 @@ async function fetchWithRouting(listId: string, path: string, init?: RequestInit
   }
 
   if (cached) candidates.push(cached)
-  for (const node of SAFE_NODES) {
+  for (const node of safeNodesCache) {
     if (!candidates.includes(node)) candidates.push(node)
   }
 
@@ -163,12 +224,17 @@ export function useShoppingList(listId: string, replicaId: number) {
     if (!listId) return
     let cancelled = false
     void syncOnce()
+    void refreshSafeNodes(listId)
     const interval = window.setInterval(() => {
       if (!cancelled) void syncOnce()
     }, SYNC_INTERVAL_MS)
+    const safeInterval = window.setInterval(() => {
+      if (!cancelled) void refreshSafeNodes(listId)
+    }, SAFE_REFRESH_MS)
     return () => {
       cancelled = true
       window.clearInterval(interval)
+      window.clearInterval(safeInterval)
     }
   }, [listId, syncOnce])
 

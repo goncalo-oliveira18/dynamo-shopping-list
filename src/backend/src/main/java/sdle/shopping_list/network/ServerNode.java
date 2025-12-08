@@ -5,6 +5,8 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.concurrent.TimeUnit;
 
 import com.sun.net.httpserver.HttpExchange;
@@ -45,6 +47,7 @@ public class ServerNode {
         server.createContext("/put", this::handlePut);
 
         server.createContext("/get", this::handleGet);
+        server.createContext("/nodes/healthy", this::handleHealthyNodes);
         // Debug endpoint: returns key hash, coordinator and replication list and performs GET
         server.createContext("/debug/getinfo", this::handleDebugGet);
 
@@ -52,6 +55,43 @@ public class ServerNode {
 
         // Start ZeroMQ manager for all inter-node communication
         zmqManager.start();
+    }
+
+    /**
+     * Returns a small, shuffled list of currently UP nodes for clients to use as safe seeds.
+     * Example response: [{"id":"node1","host":"127.0.0.1","port":8000}, ...]
+     */
+    private void handleHealthyNodes(HttpExchange exchange) throws IOException {
+        addCorsHeaders(exchange);
+
+        if (exchange.getRequestMethod().equalsIgnoreCase("OPTIONS")) {
+            exchange.sendResponseHeaders(204, -1);
+            return;
+        }
+
+        if (!exchange.getRequestMethod().equalsIgnoreCase("GET")) {
+            exchange.sendResponseHeaders(405, -1);
+            return;
+        }
+
+        List<HashRingNode> up = gossipManager.getUpNodes();
+        if (up == null) up = new ArrayList<>();
+        List<HashRingNode> copy = new ArrayList<>(up);
+        Collections.shuffle(copy);
+
+        int limit = Math.min(3, copy.size());
+        StringBuilder sb = new StringBuilder();
+        sb.append("[");
+        for (int i = 0; i < limit; i++) {
+            HashRingNode n = copy.get(i);
+            if (i > 0) sb.append(",");
+            sb.append("{\"id\":\"").append(escapeJson(n.getNodeId())).append("\",")
+              .append("\"host\":\"").append(escapeJson(n.getNodeAddress())).append("\",")
+              .append("\"port\":").append(n.getNodePort()).append("}");
+        }
+        sb.append("]");
+
+        sendResponse(exchange, sb.toString());
     }
 
     /**
