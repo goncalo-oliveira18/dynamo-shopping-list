@@ -1,7 +1,7 @@
 const DB_NAME = "sdle-shopping-lists"
 const STORE_NAME = "lists"
-const DB_VERSION = 1
-const COORD_PREFIX = "coord:"
+const COORD_STORE = "coordinators"
+const DB_VERSION = 2
 
 export type ShoppingListSnapshot = Record<string, unknown>
 
@@ -24,6 +24,9 @@ function getDb(): Promise<IDBDatabase> {
         const db = request.result
         if (!db.objectStoreNames.contains(STORE_NAME)) {
           db.createObjectStore(STORE_NAME)
+        }
+        if (!db.objectStoreNames.contains(COORD_STORE)) {
+          db.createObjectStore(COORD_STORE)
         }
       }
       request.onsuccess = () => resolve(request.result)
@@ -80,6 +83,13 @@ export async function deleteListSnapshot(id: string): Promise<void> {
     request.onsuccess = () => resolve()
     request.onerror = () => reject(request.error ?? new Error("Failed to delete snapshot"))
   })
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(COORD_STORE, "readwrite")
+    const store = tx.objectStore(COORD_STORE)
+    const request = store.delete(id)
+    request.onsuccess = () => resolve()
+    request.onerror = () => reject(request.error ?? new Error("Failed to delete coordinator"))
+  })
 }
 
 export type StoredListRecord = {
@@ -119,9 +129,9 @@ export async function saveCoordinatorHint(id: string, baseUrl: string): Promise<
   }
   const db = await getDb()
   await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, "readwrite")
-    const store = tx.objectStore(STORE_NAME)
-    const request = store.put(baseUrl, `${COORD_PREFIX}${id}`)
+    const tx = db.transaction(COORD_STORE, "readwrite")
+    const store = tx.objectStore(COORD_STORE)
+    const request = store.put(baseUrl, id)
     request.onsuccess = () => resolve()
     request.onerror = () => reject(request.error ?? new Error("Failed to save coordinator"))
   })
@@ -134,9 +144,9 @@ export async function loadCoordinatorHint(id: string): Promise<string | null> {
   }
   const db = await getDb()
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, "readonly")
-    const store = tx.objectStore(STORE_NAME)
-    const request = store.get(`${COORD_PREFIX}${id}`)
+    const tx = db.transaction(COORD_STORE, "readonly")
+    const store = tx.objectStore(COORD_STORE)
+    const request = store.get(id)
     request.onsuccess = () => {
       const value = request.result as string | undefined
       resolve(value ?? null)
