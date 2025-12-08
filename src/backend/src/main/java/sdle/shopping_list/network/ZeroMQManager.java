@@ -463,7 +463,25 @@ public class ZeroMQManager {
         db.put(key, value);
         System.out.println("[ZMQ] Stored forwarded PUT key=" + key);
         
-        // Replicate to other nodes in preference list
+        // Use extracted replication method
+        replicateToPreferenceList(key, value, senderId, requestId);
+    }
+
+    public HashRing getHashRing() {
+        return hashRing;
+    }
+
+    /**
+     * Replicates a PUT operation to all nodes in the preference list.
+     * Handles both direct replication to UP nodes and hinted handoff for DOWN nodes.
+     * 
+     * @param key The key being replicated
+     * @param value The value to replicate
+     * @param senderId Optional sender ID for sending responses (null if called from ServerNode)
+     * @param requestId Optional request ID for sending responses (null if called from ServerNode)
+     * @return CompletableFuture that completes when replication finishes (or times out)
+     */
+    public CompletableFuture<Void> replicateToPreferenceList(String key, String value, String senderId, String requestId) {
         List<HashRingNode> replicas = hashRing.getPreferenceList(key);
         List<HashRingNode> upNodes = gossipManager.getUpNodes();
         List<CompletableFuture<String>> futures = new ArrayList<>();
@@ -488,16 +506,26 @@ public class ZeroMQManager {
                 }
             }
         }
-        // Wait for quorum and respond
-        CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new))
-            .orTimeout(2, TimeUnit.SECONDS)
-            .thenRun(() -> {
+        
+        // Wait for quorum and respond if this is a forwarded request
+        CompletableFuture<Void> result = CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new))
+            .orTimeout(2, TimeUnit.SECONDS);
+        
+        if (senderId != null && requestId != null) {
+            result.thenRun(() -> {
                 sendMessage(senderId, "FORWARD_PUT_RESPONSE", requestId, "OK");
-            })
-            .exceptionally(ex -> {
+            }).exceptionally(ex -> {
                 sendMessage(senderId, "FORWARD_PUT_RESPONSE", requestId, "ERROR");
                 return null;
             });
+        } else {
+            result.exceptionally(ex -> {
+                System.err.println("[ERROR] Replication failed for key=" + key);
+                return null;
+            });
+        }
+        
+        return result;
     }
 
     public HashRingNode findSurrogateNode(HashRingNode failedNode) {
