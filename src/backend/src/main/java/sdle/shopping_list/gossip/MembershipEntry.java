@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import com.fasterxml.jackson.dataformat.smile.databind.SmileMapper;
 import sdle.shopping_list.hashring.HashRingNode;
 
 /**
@@ -82,6 +83,26 @@ public class MembershipEntry {
             return mapper.readValue(json, MembershipEntry.class);
         } catch (Exception e) {
             throw new RuntimeException("Failed to deserialize membership entry", e);
+        }
+    }
+
+    // Smile binary serialization
+    public byte[] toBinaryJson() {
+        try {
+            SmileMapper smileMapper = new SmileMapper();
+            return smileMapper.writeValueAsBytes(this);
+        } catch (Exception e) {
+            throw new RuntimeException("Failed to serialize membership entry to binary", e);
+        }
+    }
+
+    // Smile binary deserialization
+    public static MembershipEntry fromBinaryJson(byte[] smileData) {
+        try {
+            SmileMapper smileMapper = new SmileMapper();
+            return smileMapper.readValue(smileData, MembershipEntry.class);
+        } catch (Exception e) {
+            throw new RuntimeException("Failed to deserialize membership entry from binary", e);
         }
     }
 

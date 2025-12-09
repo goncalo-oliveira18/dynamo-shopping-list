@@ -3,6 +3,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.dataformat.smile.databind.SmileMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 
 public class ShoppingList implements Mergeable<ShoppingList> {
@@ -63,5 +64,25 @@ public class ShoppingList implements Mergeable<ShoppingList> {
                 .registerModule(new JavaTimeModule())
                 .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
         return mapper.readValue(json, ShoppingList.class);
+    }
+
+    // Smile binary serialization
+    public byte[] toBinaryJson() {
+        try {
+            SmileMapper smileMapper = new SmileMapper();
+            return smileMapper.writeValueAsBytes(this);
+        } catch (Exception e) {
+            throw new RuntimeException("Failed to serialize shopping list to binary", e);
+        }
+    }
+
+    // Smile binary deserialization
+    public static ShoppingList fromBinaryJson(byte[] smileData) {
+        try {
+            SmileMapper smileMapper = new SmileMapper();
+            return smileMapper.readValue(smileData, ShoppingList.class);
+        } catch (Exception e) {
+            throw new RuntimeException("Failed to deserialize shopping list from binary", e);
+        }
     }
 }

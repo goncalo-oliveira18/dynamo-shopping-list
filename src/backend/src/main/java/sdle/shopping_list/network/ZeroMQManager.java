@@ -17,6 +17,7 @@ import org.zeromq.SocketType;
 import org.zeromq.ZContext;
 import org.zeromq.ZMQ;
 import org.zeromq.ZMsg;
+import org.zeromq.ZFrame;
 
 import sdle.shopping_list.CRDT.ShoppingList;
 import sdle.shopping_list.database.DatabaseManager;
@@ -27,6 +28,11 @@ import sdle.shopping_list.gossip.MembershipState;
 import sdle.shopping_list.hashring.HashRing;
 import sdle.shopping_list.hashring.HashRingNode;
 
+/**
+ * ZeroMQ manager: sends and receives messages between nodes. Structured payloads
+ * (Gossip, shopping list replicas, hinted handoff, rebalance, forward put) are
+ * encoded as Smile binary using `ZmqMessage<T>` and sent as a binary frame.
+ */
 public class ZeroMQManager {
     private final HashRingNode selfNode;
     private final DatabaseManager db;
@@ -141,10 +147,10 @@ public class ZeroMQManager {
     private void handleIncomingMessage() throws Exception {
         ZMsg msg = ZMsg.recvMsg(router);
         if (msg == null) return;
-        
+
         String senderId = msg.popString();
         String messageType = msg.popString();
-        
+
         switch (messageType) {
             case "GOSSIP" -> handleGossip(senderId, msg);
             case "GOSSIP_RESPONSE" -> handleGossipResponse(senderId, msg);
@@ -160,142 +166,250 @@ public class ZeroMQManager {
             case "FORWARD_GET_RESPONSE" -> handleForwardGetResponse(senderId, msg);
             default -> System.err.println("[ZMQ] Unknown message type: " + messageType);
         }
-        
+
         msg.destroy();
     }
-    
+
+    // --- GOSSIP handlers use ZmqMessage<GossipMessage> in Smile binary ---
     private void handleGossip(String senderId, ZMsg msg) {
-        // Expect: [json, requestId]
-        String json = msg.popString();
+        // Expect: [smile-binary-frame, optional requestId]
+        ZFrame frame = msg.pop();
+        byte[] payload = frame != null ? frame.getData() : null;
         String requestId = null;
-        try {
-            requestId = msg.popString();
-        } catch (Exception e) {
-            // ignore if missing
+        try { requestId = msg.popString(); } catch (Exception ignored) {}
+
+        GossipMessage incoming = null;
+        if (payload != null) {
+            try {
+                ZmqMessage<GossipMessage> zm = ZmqMessage.fromBytes(payload, GossipMessage.class);
+                incoming = zm.getPayload();
+            } catch (Exception e) {
+                System.err.println("[ZMQ] Failed to decode gossip payload: " + e.getMessage());
+            }
         }
 
-        GossipMessage incomingMsg = GossipMessage.fromJson(json);
-        
-        gossipManager.handleIncomingGossip(incomingMsg, senderId);
-        
+        gossipManager.handleIncomingGossip(incoming, senderId);
+
         GossipMessage response = new GossipMessage(new ArrayList<>(gossipManager.getMembershipTable().values().stream()
             .filter(entry -> entry.getState() != MembershipState.LOADED_FROM_DB)
             .toList()));
-        if (requestId != null) {
-            sendMessage(senderId, "GOSSIP_RESPONSE", response.toJson(), requestId);
-        } else {
-            sendMessage(senderId, "GOSSIP_RESPONSE", response.toJson());
+
+        try {
+            byte[] respBytes = new ZmqMessage<>(response).toBytes();
+            if (requestId != null) sendMessage(senderId, "GOSSIP_RESPONSE", respBytes, requestId); else sendMessage(senderId, "GOSSIP_RESPONSE", respBytes);
+        } catch (Exception e) {
+            System.err.println("[ZMQ] Failed to encode gossip response: " + e.getMessage());
         }
     }
-    
-    private void handleGossipResponse(String senderId, ZMsg msg) {
-        // Expect: [json, requestId]
-        String json = msg.popString();
-        String requestId = null;
+
+    // Send gossip round to selected targets using Smile-serialized ZmqMessage<GossipMessage>
+    private void performGossipRound() {
+        List<MembershipEntry> targets = gossipManager.selectGossipTargets();
+        GossipMessage message = new GossipMessage(new ArrayList<>(gossipManager.getMembershipTable().values().stream()
+            .filter(entry -> entry.getState() != MembershipState.LOADED_FROM_DB)
+            .toList()));
+
+        for (MembershipEntry target : targets) {
+            String targetId = target.getNode().getNodeId();
+            String requestId = UUID.randomUUID().toString();
+            PendingRequest req = new PendingRequest(requestId, 1, new CompletableFuture<>(), targetId, "GOSSIP");
+            pendingRequests.put(requestId, req);
+            try {
+                byte[] payload = new ZmqMessage<>(message).toBytes();
+                sendMessage(targetId, "GOSSIP", payload, requestId);
+            } catch (Exception e) {
+                System.err.println("[ZMQ] Failed to serialize gossip message: " + e.getMessage());
+            }
+        }
+    }
+
+    // Send PUT_REPLICA to a remote node: serialize ShoppingList into ZmqMessage<ShoppingList>
+    public CompletableFuture<String> sendPutReplica(String nodeId, String key, String value) {
+        CompletableFuture<String> future = new CompletableFuture<>();
+        String requestId = UUID.randomUUID().toString();
+        PendingRequest req = new PendingRequest(requestId, 1, future, nodeId, "PUT_REPLICA");
+        pendingRequests.put(requestId, req);
+
         try {
-            requestId = msg.popString();
+            ShoppingList list = ShoppingList.fromJson(value);
+            byte[] payload = new ZmqMessage<>(list).toBytes();
+            sendMessage(nodeId, "PUT_REPLICA", key, payload, requestId);
         } catch (Exception e) {
-            // ignore if missing
+            future.completeExceptionally(e);
         }
 
-        GossipMessage responseMsg = GossipMessage.fromJson(json);
-        
-        gossipManager.handleIncomingGossip(responseMsg, senderId);
-        
-        // Correlate with pending request if present
+        return future;
+    }
+
+    // Send hinted handoff to surrogate node
+    public CompletableFuture<String> sendHintedHandoff(String surrogateNodeId, String targetNodeId, String key, String value) {
+        CompletableFuture<String> future = new CompletableFuture<>();
+        String requestId = UUID.randomUUID().toString();
+        PendingRequest req = new PendingRequest(requestId, 1, future, surrogateNodeId, "HINTED_HANDOFF");
+        pendingRequests.put(requestId, req);
+
+        try {
+            ShoppingList list = ShoppingList.fromJson(value);
+            byte[] payload = new ZmqMessage<>(list).toBytes();
+            sendMessage(surrogateNodeId, "HINTED_HANDOFF", targetNodeId, key, payload, requestId);
+        } catch (Exception e) {
+            future.completeExceptionally(e);
+        }
+
+        return future;
+    }
+
+    // Send rebalance PUT (fire-and-forget)
+    public void sendRebalancePut(String nodeId, String key, String value) {
+        try {
+            ShoppingList list = ShoppingList.fromJson(value);
+            byte[] payload = new ZmqMessage<>(list).toBytes();
+            sendMessage(nodeId, "REBALANCE_PUT", key, payload);
+        } catch (Exception e) {
+            System.err.println("[ZMQ] Failed to serialize ShoppingList for REBALANCE_PUT: " + e.getMessage());
+        }
+    }
+
+    // Restore hinted handoff entries for a recovered node
+    public void restoreHintedHandoff(String targetNodeId) {
+        Map<String, String> handoffData = db.getHintedHandoffForNode(targetNodeId);
+        for (Map.Entry<String, String> entry : handoffData.entrySet()) {
+            String key = entry.getKey();
+            String value = entry.getValue();
+            sendPutReplica(targetNodeId, key, value).thenAccept(res -> {
+                db.deleteHintedHandoff(targetNodeId, key);
+            }).exceptionally(ex -> {
+                System.err.println("[ZMQ] Failed to restore hinted handoff for " + targetNodeId + ": " + ex.getMessage());
+                return null;
+            });
+        }
+    }
+
+    private void handleGossipResponse(String senderId, ZMsg msg) {
+        ZFrame frame = msg.pop();
+        byte[] payload = frame != null ? frame.getData() : null;
+        String requestId = null;
+        try { requestId = msg.popString(); } catch (Exception ignored) {}
+
+        GossipMessage incoming = null;
+        if (payload != null) {
+            try {
+                ZmqMessage<GossipMessage> zm = ZmqMessage.fromBytes(payload, GossipMessage.class);
+                incoming = zm.getPayload();
+            } catch (Exception e) {
+                System.err.println("[ZMQ] Failed to decode gossip response: " + e.getMessage());
+            }
+        }
+
+        gossipManager.handleIncomingGossip(incoming, senderId);
+
         if (requestId != null) {
             PendingRequest req = pendingRequests.get(requestId);
             if (req != null) {
                 req.addAck();
-                // Remove completed request
-                if (req.future.isDone()) {
-                    pendingRequests.remove(requestId);
-                }
+                if (req.future.isDone()) pendingRequests.remove(requestId);
             }
         }
     }
-    
+
+    // --- PUT_REPLICA: payload is ZmqMessage<ShoppingList> serialized with Smile ---
     private void handlePutReplica(String senderId, ZMsg msg) throws Exception {
         String key = msg.popString();
-        String value = msg.popString();
-        // Extract requestId (the sendeer sends the request as [key, value, requestId])
+        ZFrame frame = msg.pop();
+        byte[] payload = frame != null ? frame.getData() : null;
         String requestId = msg.popString();
 
-        ShoppingList clientList = ShoppingList.fromJson(value);
-        String existingJson = db.get(key);
-        if (existingJson != null) {
-            ShoppingList existingList = ShoppingList.fromJson(existingJson);
-            existingList.merge(clientList);
-            value = existingList.toJson();
-        }else{
-            ShoppingList existingList = new ShoppingList(clientList.getId(),selfNode.getNodeId().hashCode());
-            existingList.merge(clientList);
-            value = existingList.toJson();
+        if (payload == null) {
+            System.err.println("[ZMQ] PUT_REPLICA missing payload for key=" + key);
+            return;
         }
-        
-        db.put(key, value);
-        System.out.println("[ZMQ] Replica PUT stored key=" + key);
-        // Send ACK with requestId
-        sendMessage(senderId, "PUT_REPLICA_ACK", requestId);
-        System.out.println("[ZMQ] Sent PUT_REPLICA_ACK for requestId=" + requestId);
+
+        try {
+            ZmqMessage<ShoppingList> zm = ZmqMessage.fromBytes(payload, ShoppingList.class);
+            ShoppingList clientList = zm.getPayload();
+
+            String existingJson = db.get(key);
+            ShoppingList resultList;
+            if (existingJson != null) {
+                resultList = ShoppingList.fromJson(existingJson);
+                resultList.merge(clientList);
+            } else {
+                resultList = new ShoppingList(clientList.getId(), selfNode.getNodeId().hashCode());
+                resultList.merge(clientList);
+            }
+
+            db.put(key, resultList.toJson());
+            System.out.println("[ZMQ] Replica PUT stored key=" + key);
+            sendMessage(senderId, "PUT_REPLICA_ACK", requestId);
+        } catch (Exception e) {
+            System.err.println("[ZMQ] Failed to process PUT_REPLICA for key=" + key + ": " + e.getMessage());
+            throw e;
+        }
     }
-    
+
     private void handlePutReplicaAck(String senderId, ZMsg msg) {
         String requestId = msg.popString();
         PendingRequest req = pendingRequests.get(requestId);
-        
-        if (req != null) {
-            req.addAck();
-            System.out.println("[ZMQ] Updated pending request for requestId=" + requestId);
-        }
+        if (req != null) { req.addAck(); System.out.println("[ZMQ] Updated pending request for requestId=" + requestId); }
     }
-    
+
+    // --- HINTED_HANDOFF: payload is ZmqMessage<ShoppingList> ---
     private void handleHintedHandoff(String senderId, ZMsg msg) {
         String targetNodeId = msg.popString();
         String key = msg.popString();
-        String value = msg.popString();
+        ZFrame frame = msg.pop();
+        byte[] payload = frame != null ? frame.getData() : null;
         String requestId = msg.popString();
-        
-        db.putHintedHandoff(targetNodeId, key, value);
-        System.out.println("[ZMQ] Stored hinted handoff for " + targetNodeId + ", key=" + key);
-        
+
+        if (payload != null) {
+            try {
+                ZmqMessage<ShoppingList> zm = ZmqMessage.fromBytes(payload, ShoppingList.class);
+                ShoppingList list = zm.getPayload();
+                db.putHintedHandoff(targetNodeId, key, list.toJson());
+                System.out.println("[ZMQ] Stored hinted handoff for " + targetNodeId + ", key=" + key);
+            } catch (Exception e) {
+                System.err.println("[ZMQ] Failed to decode hinted handoff payload: " + e.getMessage());
+            }
+        }
+
         sendMessage(senderId, "HINTED_HANDOFF_ACK", requestId);
-        System.out.println("[ZMQ] Sent HINTED_HANDOFF_ACK for requestId=" + requestId);
     }
-    
+
     private void handleHintedHandoffAck(String senderId, ZMsg msg) {
         String requestId = msg.popString();
         PendingRequest req = pendingRequests.get(requestId);
-        if (req != null) {
-            req.addAck();
-            System.out.println("[ZMQ] Received HINTED_HANDOFF_ACK from " + senderId + " for requestId=" + requestId);
-        }
+        if (req != null) { req.addAck(); System.out.println("[ZMQ] Received HINTED_HANDOFF_ACK from " + senderId + " for requestId=" + requestId); }
     }
-    
+
+    // --- REBALANCE PUT: payload is ZmqMessage<ShoppingList> ---
     private void handleRebalancePut(String senderId, ZMsg msg) {
         String key = msg.popString();
-        String value = msg.popString();
-        
-        db.put(key, value);
-        System.out.println("[ZMQ] Rebalance PUT stored key=" + key);
-        
+        ZFrame frame = msg.pop();
+        byte[] payload = frame != null ? frame.getData() : null;
+
+        if (payload != null) {
+            try {
+                ZmqMessage<ShoppingList> zm = ZmqMessage.fromBytes(payload, ShoppingList.class);
+                ShoppingList list = zm.getPayload();
+                db.put(key, list.toJson());
+                System.out.println("[ZMQ] Rebalance PUT stored key=" + key);
+            } catch (Exception e) {
+                System.err.println("[ZMQ] Failed to decode rebalance PUT payload: " + e.getMessage());
+            }
+        }
+
         sendMessage(senderId, "REBALANCE_ACK", key);
     }
-    
+
     private void handleRebalanceAck(String senderId, ZMsg msg) {
         String key = msg.popString();
         Set<String> pending = pendingRebalanceAcks.get(key);
-        
         if (pending != null) {
             pending.remove(senderId);
-            
             if (pending.isEmpty()) {
                 pendingRebalanceAcks.remove(key);
-                
                 List<HashRingNode> prefList = hashRing.getPreferenceList(key);
-                boolean selfInPrefList = prefList.stream()
-                    .anyMatch(node -> node.getNodeId().equals(selfNode.getNodeId()));
-                
+                boolean selfInPrefList = prefList.stream().anyMatch(node -> node.getNodeId().equals(selfNode.getNodeId()));
                 if (!selfInPrefList) {
                     db.delete(key);
                     System.out.println("[ZMQ] Safely deleted key=" + key + " after rebalance");
@@ -303,172 +417,33 @@ public class ZeroMQManager {
             }
         }
     }
-    
-    private void performGossipRound() {
-        List<MembershipEntry> targets = gossipManager.selectGossipTargets();
-        GossipMessage message = new GossipMessage(new ArrayList<>(gossipManager.getMembershipTable().values().stream()
-            .filter(entry -> entry.getState() != MembershipState.LOADED_FROM_DB)
-            .toList()));
-        
-        for (MembershipEntry target : targets) {
-            //System.out.println("[ZMQ] Sending gossip to " + target.getNode().getNodeId());
-            String targetId = target.getNode().getNodeId();
-            String requestId = UUID.randomUUID().toString();
 
-            // Track this gossip as a pending request so timeouts can be detected
-            PendingRequest req = new PendingRequest(requestId, 1, new CompletableFuture<>(), targetId, "GOSSIP");
-            pendingRequests.put(requestId, req);
-            sendMessage(targetId, "GOSSIP", message.toJson(), requestId);
-        }
-    }
-    
-    public CompletableFuture<String> sendPutReplica(String nodeId, String key, String value) {
-        CompletableFuture<String> future = new CompletableFuture<>();
-        String requestId = UUID.randomUUID().toString();
-
-        PendingRequest req = new PendingRequest(requestId, 1, future, nodeId, "PUT_REPLICA");
-        pendingRequests.put(requestId, req);
-        System.out.println("[ZMQ] Sending PUT_REPLICA requestId=" + requestId + " for key=" + key);
-        sendMessage(nodeId, "PUT_REPLICA", key, value, requestId);
-        
-        return future;
-    }
-    
-    public CompletableFuture<String> sendHintedHandoff(String surrogateNodeId, String targetNodeId, String key, String value) {
-        CompletableFuture<String> future = new CompletableFuture<>();
-        String requestId = UUID.randomUUID().toString();
-        
-        PendingRequest req = new PendingRequest(requestId, 1, future, surrogateNodeId, "HINTED_HANDOFF");
-        pendingRequests.put(requestId, req);
-        
-        System.out.println("[ZMQ] Sending HINTED_HANDOFF requestId=" + requestId + " to surrogate=" + surrogateNodeId + " for target=" + targetNodeId + ", key=" + key);
-        sendMessage(surrogateNodeId, "HINTED_HANDOFF", targetNodeId, key, value, requestId);
-        
-        return future;
-    }
-    
-    public void sendRebalancePut(String nodeId, String key, String value) {
-        pendingRebalanceAcks.computeIfAbsent(key, k -> ConcurrentHashMap.newKeySet()).add(nodeId);
-        sendMessage(nodeId, "REBALANCE_PUT", key, value);
-    }
-    
-    public void restoreHintedHandoff(String targetNodeId) {
-        Map<String, String> handoffData = db.getHintedHandoffForNode(targetNodeId);
-        
-        for (Map.Entry<String, String> entry : handoffData.entrySet()) {
-            String key = entry.getKey();
-            String value = entry.getValue();
-            
-            sendPutReplica(targetNodeId, key, value).thenAccept(result -> {
-                db.deleteHintedHandoff(targetNodeId, key);
-                System.out.println("[ZMQ] Restored hinted handoff for " + targetNodeId + ", key=" + key);
-            });
-        }
-    }
-    
-    private void sendMessage(String targetNodeId, String messageType, String... parts) {
-        ZMQ.Socket dealer = getOrCreateDealer(targetNodeId);
-        
-        ZMsg msg = new ZMsg();
-        msg.add(messageType);
-        for (String part : parts) {
-            msg.add(part);
-        }
-        
-        boolean sent = msg.send(dealer);
-        if (!sent) {
-            gossipManager.markNodeUnresponsive(targetNodeId);
-        }
-    }
-    
-    private ZMQ.Socket getOrCreateDealer(String nodeId) {
-        return dealerSockets.computeIfAbsent(nodeId, id -> {
-            MembershipEntry entry = gossipManager.getMembershipTable().get(id);
-            if (entry == null) return null;
-            
-            HashRingNode node = entry.getNode();
-            ZMQ.Socket dealer = context.createSocket(SocketType.DEALER);
-            dealer.setIdentity(selfNode.getNodeId().getBytes());
-            dealer.connect("tcp://" + node.getNodeAddress() + ":" + (node.getNodePort() + 1000));
-            
-            return dealer;
-        });
-    }
-    
-    private void processCommandQueue() {
-        Command cmd;
-        while ((cmd = commandQueue.poll()) != null) {
-            try {
-                cmd.execute(this);
-            } catch (Exception e) {
-                cmd.getFuture().completeExceptionally(e);
-            }
-        }
-    }
-    
-    private void checkTimeouts() {
-        long now = System.currentTimeMillis();
-        pendingRequests.entrySet().removeIf(entry -> {
-            PendingRequest req = entry.getValue();
-            if (now - req.startTime > REQUEST_TIMEOUT_MS) {
-                req.future.completeExceptionally(new TimeoutException("Request timeout"));
-                // If this was a gossip request, mark that node unresponsive
-                if ("GOSSIP".equals(req.requestType) && req.nodeId != null) {
-                    gossipManager.markNodeUnresponsive(req.nodeId);
-                }
-
-                return true;
-            }
-            return false;
-        });
-    }
-    
-    public void submitCommand(Command cmd) {
-        commandQueue.offer(cmd);
-    }
-    
-    private void cleanup() {
-        dealerSockets.values().forEach(ZMQ.Socket::close);
-        router.close();
-        context.close();
-    }
-    
-    public void shutdown() {
-        running = false;
-        if (reactorThread != null) {
-            reactorThread.interrupt();
-            try {
-                reactorThread.join(5000);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-        }
-    }
-    
+    // --- FORWARD PUT: payload is ZmqMessage<ShoppingList> ---
     private void handleForwardPut(String senderId, ZMsg msg) throws Exception {
         String key = msg.popString();
-        String value = msg.popString();
+        ZFrame frame = msg.pop();
+        byte[] payload = frame != null ? frame.getData() : null;
         String requestId = msg.popString();
-        
+
         System.out.println("[ZMQ] Received forwarded PUT for key=" + key);
-        ShoppingList clientList = ShoppingList.fromJson(value);
-        String existingJson = db.get(key);
-        if (existingJson != null) {
-            ShoppingList existingList = ShoppingList.fromJson(existingJson);
-            existingList.merge(clientList);
-            value = existingList.toJson();
-        }else{
-            ShoppingList existingList = new ShoppingList(clientList.getId(),selfNode.getNodeId().hashCode());
-            existingList.merge(clientList);
-            value = existingList.toJson();
+        if (payload != null) {
+            ZmqMessage<ShoppingList> zm = ZmqMessage.fromBytes(payload, ShoppingList.class);
+            ShoppingList clientList = zm.getPayload();
+
+            String existingJson = db.get(key);
+            ShoppingList result;
+            if (existingJson != null) {
+                result = ShoppingList.fromJson(existingJson);
+                result.merge(clientList);
+            } else {
+                result = new ShoppingList(clientList.getId(), selfNode.getNodeId().hashCode());
+                result.merge(clientList);
+            }
+
+            db.put(key, result.toJson());
+            System.out.println("[ZMQ] Stored forwarded PUT key=" + key);
+            replicateToPreferenceList(key, result.toJson(), senderId, requestId);
         }
-        
-        // Store locally (I am in the preference list)
-        db.put(key, value);
-        System.out.println("[ZMQ] Stored forwarded PUT key=" + key);
-        
-        // Use extracted replication method
-        replicateToPreferenceList(key, value, senderId, requestId);
     }
 
     public HashRing getHashRing() {
@@ -478,7 +453,7 @@ public class ZeroMQManager {
     /**
      * Replicates a PUT operation to all nodes in the preference list.
      * Handles both direct replication to UP nodes and hinted handoff for DOWN nodes.
-     * 
+     *
      * @param key The key being replicated
      * @param value The value to replicate
      * @param senderId Optional sender ID for sending responses (null if called from ServerNode)
@@ -489,15 +464,15 @@ public class ZeroMQManager {
         List<HashRingNode> replicas = hashRing.getPreferenceList(key);
         List<HashRingNode> upNodes = gossipManager.getUpNodes();
         List<CompletableFuture<String>> futures = new ArrayList<>();
-        
+
         for (HashRingNode replica : replicas) {
             if (replica.getNodeId().equals(selfNode.getNodeId())) {
                 continue; // Skip self
             }
-            
+
             boolean isUp = upNodes.stream()
                     .anyMatch(n -> n.getNodeId().equals(replica.getNodeId()));
-            
+
             if (isUp) {
                 CompletableFuture<String> future = sendPutReplica(replica.getNodeId(), key, value);
                 futures.add(future);
@@ -510,11 +485,11 @@ public class ZeroMQManager {
                 }
             }
         }
-        
+
         // Wait for quorum and respond if this is a forwarded request
         CompletableFuture<Void> result = CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new))
             .orTimeout(2, TimeUnit.SECONDS);
-        
+
         if (senderId != null && requestId != null) {
             result.thenRun(() -> {
                 sendMessage(senderId, "FORWARD_PUT_RESPONSE", requestId, "OK");
@@ -528,7 +503,7 @@ public class ZeroMQManager {
                 return null;
             });
         }
-        
+
         return result;
     }
 
@@ -537,7 +512,7 @@ public class ZeroMQManager {
         if (upNodes.isEmpty()) {
             return null;
         }
-        
+
         Set<String> upNodeIds = upNodes.stream()
                 .map(HashRingNode::getNodeId)
                 .collect(java.util.stream.Collectors.toSet());
@@ -552,18 +527,18 @@ public class ZeroMQManager {
 
         return null;
     }
-    
+
     private void handleForwardPutResponse(String senderId, ZMsg msg) {
         String requestId = msg.popString();
         String result = msg.popString();
-        
+
         PendingRequest req = pendingRequests.get(requestId);
         if (req != null) {
             req.future.complete(result);
             pendingRequests.remove(requestId);
         }
     }
-    
+
     private void handleForwardGet(String senderId, ZMsg msg) {
         String key = msg.popString();
         String requestId = msg.popString();
@@ -614,6 +589,88 @@ public class ZeroMQManager {
         sendMessage(targetNodeId, "FORWARD_GET", key, requestId);
     }
     
+    // Helper: create or send a message where parts can be String or byte[]
+    private void sendMessage(String targetNodeId, Object... parts) {
+        ZMQ.Socket dealer = getOrCreateDealer(targetNodeId);
+        if (dealer == null) return;
+
+        ZMsg msg = new ZMsg();
+        for (Object part : parts) {
+            if (part instanceof byte[]) {
+                msg.add((byte[]) part);
+            } else {
+                msg.add(part == null ? "" : part.toString());
+            }
+        }
+
+        boolean sent = msg.send(dealer);
+        if (!sent) gossipManager.markNodeUnresponsive(targetNodeId);
+    }
+
+    private ZMQ.Socket getOrCreateDealer(String nodeId) {
+        return dealerSockets.computeIfAbsent(nodeId, id -> {
+            MembershipEntry entry = gossipManager.getMembershipTable().get(id);
+            if (entry == null) return null;
+
+            HashRingNode node = entry.getNode();
+            ZMQ.Socket dealer = context.createSocket(SocketType.DEALER);
+            dealer.setIdentity(selfNode.getNodeId().getBytes());
+            dealer.connect("tcp://" + node.getNodeAddress() + ":" + (node.getNodePort() + 1000));
+
+            return dealer;
+        });
+    }
+
+    private void processCommandQueue() {
+        Command cmd;
+        while ((cmd = commandQueue.poll()) != null) {
+            try {
+                cmd.execute(this);
+            } catch (Exception e) {
+                cmd.getFuture().completeExceptionally(e);
+            }
+        }
+    }
+
+    private void checkTimeouts() {
+        long now = System.currentTimeMillis();
+        pendingRequests.entrySet().removeIf(entry -> {
+            PendingRequest req = entry.getValue();
+            if (now - req.startTime > REQUEST_TIMEOUT_MS) {
+                req.future.completeExceptionally(new TimeoutException("Request timeout"));
+                // If this was a gossip request, mark that node unresponsive
+                if ("GOSSIP".equals(req.requestType) && req.nodeId != null) {
+                    gossipManager.markNodeUnresponsive(req.nodeId);
+                }
+
+                return true;
+            }
+            return false;
+        });
+    }
+
+    public void submitCommand(Command cmd) {
+        commandQueue.offer(cmd);
+    }
+
+    private void cleanup() {
+        dealerSockets.values().forEach(ZMQ.Socket::close);
+        router.close();
+        context.close();
+    }
+
+    public void shutdown() {
+        running = false;
+        if (reactorThread != null) {
+            reactorThread.interrupt();
+            try {
+                reactorThread.join(5000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
     private static class PendingRequest {
         final String requestId;
         final int requiredAcks;

@@ -1,0 +1,36 @@
+package sdle.shopping_list.network;
+
+import com.fasterxml.jackson.databind.JavaType;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.dataformat.smile.SmileFactory;
+
+/**
+ * Generic wrapper for messages sent between nodes. Serialized with Smile.
+ * Only carries the typed payload; the outer ZMQ frame already transports the message type.
+ */
+public class ZmqMessage<T> {
+    private T payload;
+
+    private static final ObjectMapper SMILE = new ObjectMapper(new SmileFactory());
+
+    public ZmqMessage() {}
+
+    public ZmqMessage(T payload) {
+        this.payload = payload;
+    }
+
+    public T getPayload() { return payload; }
+    public void setPayload(T payload) { this.payload = payload; }
+
+    // Serialize to Smile bytes
+    public byte[] toBytes() throws Exception {
+        return SMILE.writeValueAsBytes(this);
+    }
+
+    // Deserialize from Smile bytes with known payload class
+    public static <T> ZmqMessage<T> fromBytes(byte[] bytes, Class<T> payloadClass) throws Exception {
+        JavaType type = SMILE.getTypeFactory().constructParametricType(ZmqMessage.class, payloadClass);
+        return SMILE.readValue(bytes, type);
+    }
+}
+
