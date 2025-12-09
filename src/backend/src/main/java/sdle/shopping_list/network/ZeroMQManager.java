@@ -34,8 +34,8 @@ public class ZeroMQManager {
     private final GossipManager gossipManager;
     
     private ZContext context;
-    private ZMQ.Socket router;
-    private final Map<String, ZMQ.Socket> dealerSockets;
+    private ZMQ.Socket router; // used to receive messages from other nodes
+    private final Map<String, ZMQ.Socket> dealerSockets; // used to send messages to other nodes
     private final BlockingQueue<Command> commandQueue;
     
     private volatile boolean running;
@@ -84,6 +84,7 @@ public class ZeroMQManager {
                 try {
                     poller.poll(100);
 
+                    // Handle incoming messages
                     if (poller.pollin(0)) {
                         try {
                             handleIncomingMessage();
@@ -94,6 +95,7 @@ public class ZeroMQManager {
                         }
                     }
 
+                    // Process command queue
                     try {
                         processCommandQueue();
                     } catch (Exception e) {
@@ -101,6 +103,7 @@ public class ZeroMQManager {
                         e.printStackTrace();
                     }
 
+                    // Check for request timeouts
                     try {
                         checkTimeouts();
                     } catch (Exception e) {
@@ -108,6 +111,7 @@ public class ZeroMQManager {
                         e.printStackTrace();
                     }
 
+                    // Perform gossip round if interval elapsed
                     if (System.currentTimeMillis() - lastGossipTime >= GOSSIP_INTERVAL_MS) {
                         try {
                             performGossipRound();

@@ -44,13 +44,20 @@ public class ServerNode {
 
         // HTTP endpoints for client requests\
 
+        // PUT endpoint basically updates shopping list CRDTs with clients
         server.createContext("/put", this::handlePut);
 
+        // GET endpoint retrieves shopping list CRDTs for clients
         server.createContext("/get", this::handleGet);
+
+        // Endpoint to get healthy nodes for clients to use as safe nodes
         server.createContext("/nodes/healthy", this::handleHealthyNodes);
+        
         // Debug endpoint: returns key hash, coordinator and replication list and performs GET
         server.createContext("/debug/getinfo", this::handleDebugGet);
 
+
+        // Start the HTTP server in a background thread
         new Thread(server::start).start();
 
         // Start ZeroMQ manager for all inter-node communication

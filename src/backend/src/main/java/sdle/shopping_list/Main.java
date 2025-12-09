@@ -16,11 +16,12 @@ public class Main {
             System.exit(1);
         }
 
+        // three seed nodes
         HashRingNode seed1 = new HashRingNode("node1", "127.0.0.1", 8000, 150, 1);
         HashRingNode seed2 = new HashRingNode("node2", "127.0.0.1", 8001, 150, 1);
-        //  HashRingNode seed3 = new HashRingNode("node3", "127.0.0.1", 8002, 150, 1);
+        HashRingNode seed3 = new HashRingNode("node3", "127.0.0.1", 8002, 150, 1);
 
-        List<HashRingNode> seedNodes = Arrays.asList(seed1, seed2);
+        List<HashRingNode> seedNodes = Arrays.asList(seed1, seed2, seed3);
 
         String nodeId = args[0];
         int port = Integer.parseInt(args[1]);
@@ -34,15 +35,15 @@ public class Main {
         } else if (nodeId.equals("node2") && port == 8001) {
             isSeedNode = true;
             selfNode = seed2;
-        } /*else if (nodeId.equals("node3") && port == 8002) {
+        } else if (nodeId.equals("node3") && port == 8002) {
             isSeedNode = true;
             selfNode = seed3;
-        } */else {
+        } else {
             // For non-seed nodes, create a new node with 5 virtual nodes
             selfNode = new HashRingNode(nodeId, "127.0.0.1", port, 5, 1);
         }
 
-        // Create HashRing with replication factor 3
+        // Create HashRing with replication factor 3 (just means preference list size is 3)
         HashRing hashRing = new HashRing();
         for (HashRingNode seedNode : seedNodes) {
             hashRing.addNode(seedNode);
@@ -55,6 +56,7 @@ public class Main {
 
         hashRing.printRing();
 
+        // data_<nodeId> as dir used by rocksdb
         ServerNode server = new ServerNode(selfNode, "data_" + nodeId, hashRing, seedNodes);
         try {
             System.out.println("Starting node: " + nodeId + " on port " + port + (isSeedNode ? " (SEED NODE)" : ""));
