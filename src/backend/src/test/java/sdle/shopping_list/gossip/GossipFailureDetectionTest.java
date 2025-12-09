@@ -62,7 +62,7 @@ class GossipFailureDetectionTest {
     }
 
     @Test
-    void suspectRespondsThenRecovers() {
+    void suspectRespondsThenRecovers() throws Exception {
         gossipManager = new GossipManager(selfNode, db, hashRing, new ArrayList<>());
         // Set a mock ZMQ manager to avoid NPE
         gossipManager.setZmqManager(new MockZeroMQManager());

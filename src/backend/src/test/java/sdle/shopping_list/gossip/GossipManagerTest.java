@@ -94,7 +94,7 @@ class GossipManagerTest {
     }
 
     @Test
-    void testHandleIncomingGossipNewNode() {
+    void testHandleIncomingGossipNewNode() throws Exception {
         List<HashRingNode> seedNodes = new ArrayList<>();
         gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
         
@@ -121,7 +121,7 @@ class GossipManagerTest {
     }
 
     @Test
-    void testHandleIncomingGossipUpdateHeartbeat() {
+    void testHandleIncomingGossipUpdateHeartbeat() throws Exception {
         List<HashRingNode> seedNodes = new ArrayList<>();
         gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
         assertEquals(1, gossipManager.getMembershipTable().size());
@@ -144,7 +144,7 @@ class GossipManagerTest {
     }
 
     @Test
-    void testHandleIncomingGossipIgnoreOlderHeartbeat() {
+    void testHandleIncomingGossipIgnoreOlderHeartbeat() throws Exception {
         List<HashRingNode> seedNodes = new ArrayList<>();
         gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
         
