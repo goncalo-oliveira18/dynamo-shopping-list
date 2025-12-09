@@ -182,7 +182,7 @@ public class ZeroMQManager {
         GossipMessage incoming = null;
         if (payload != null) {
             try {
-                ZmqMessage<GossipMessage> zm = ZmqMessage.fromBytes(payload, GossipMessage.class);
+                ZeroMQMessage<GossipMessage> zm = ZeroMQMessage.fromBytes(payload, GossipMessage.class);
                 incoming = zm.getPayload();
             } catch (Exception e) {
                 System.err.println("[ZMQ] Failed to decode gossip payload: " + e.getMessage());
@@ -196,7 +196,7 @@ public class ZeroMQManager {
             .toList()));
 
         try {
-            byte[] respBytes = new ZmqMessage<>(response).toBytes();
+            byte[] respBytes = new ZeroMQMessage<>(response).toBytes();
             if (requestId != null) sendMessage(senderId, "GOSSIP_RESPONSE", respBytes, requestId); else sendMessage(senderId, "GOSSIP_RESPONSE", respBytes);
         } catch (Exception e) {
             System.err.println("[ZMQ] Failed to encode gossip response: " + e.getMessage());
@@ -216,7 +216,7 @@ public class ZeroMQManager {
             PendingRequest req = new PendingRequest(requestId, 1, new CompletableFuture<>(), targetId, "GOSSIP");
             pendingRequests.put(requestId, req);
             try {
-                byte[] payload = new ZmqMessage<>(message).toBytes();
+                byte[] payload = new ZeroMQMessage<>(message).toBytes();
                 sendMessage(targetId, "GOSSIP", payload, requestId);
             } catch (Exception e) {
                 System.err.println("[ZMQ] Failed to serialize gossip message: " + e.getMessage());
@@ -233,7 +233,7 @@ public class ZeroMQManager {
 
         try {
             ShoppingList list = ShoppingList.fromJson(value);
-            byte[] payload = new ZmqMessage<>(list).toBytes();
+            byte[] payload = new ZeroMQMessage<>(list).toBytes();
             sendMessage(nodeId, "PUT_REPLICA", key, payload, requestId);
         } catch (Exception e) {
             future.completeExceptionally(e);
@@ -251,7 +251,7 @@ public class ZeroMQManager {
 
         try {
             ShoppingList list = ShoppingList.fromJson(value);
-            byte[] payload = new ZmqMessage<>(list).toBytes();
+            byte[] payload = new ZeroMQMessage<>(list).toBytes();
             sendMessage(surrogateNodeId, "HINTED_HANDOFF", targetNodeId, key, payload, requestId);
         } catch (Exception e) {
             future.completeExceptionally(e);
@@ -264,7 +264,7 @@ public class ZeroMQManager {
     public void sendRebalancePut(String nodeId, String key, String value) {
         try {
             ShoppingList list = ShoppingList.fromJson(value);
-            byte[] payload = new ZmqMessage<>(list).toBytes();
+            byte[] payload = new ZeroMQMessage<>(list).toBytes();
             sendMessage(nodeId, "REBALANCE_PUT", key, payload);
         } catch (Exception e) {
             System.err.println("[ZMQ] Failed to serialize ShoppingList for REBALANCE_PUT: " + e.getMessage());
@@ -295,7 +295,7 @@ public class ZeroMQManager {
         GossipMessage incoming = null;
         if (payload != null) {
             try {
-                ZmqMessage<GossipMessage> zm = ZmqMessage.fromBytes(payload, GossipMessage.class);
+                ZeroMQMessage<GossipMessage> zm = ZeroMQMessage.fromBytes(payload, GossipMessage.class);
                 incoming = zm.getPayload();
             } catch (Exception e) {
                 System.err.println("[ZMQ] Failed to decode gossip response: " + e.getMessage());
@@ -326,7 +326,7 @@ public class ZeroMQManager {
         }
 
         try {
-            ZmqMessage<ShoppingList> zm = ZmqMessage.fromBytes(payload, ShoppingList.class);
+            ZeroMQMessage<ShoppingList> zm = ZeroMQMessage.fromBytes(payload, ShoppingList.class);
             ShoppingList clientList = zm.getPayload();
 
             String existingJson = db.get(key);
@@ -364,7 +364,7 @@ public class ZeroMQManager {
 
         if (payload != null) {
             try {
-                ZmqMessage<ShoppingList> zm = ZmqMessage.fromBytes(payload, ShoppingList.class);
+                ZeroMQMessage<ShoppingList> zm = ZeroMQMessage.fromBytes(payload, ShoppingList.class);
                 ShoppingList list = zm.getPayload();
                 db.putHintedHandoff(targetNodeId, key, list.toJson());
                 System.out.println("[ZMQ] Stored hinted handoff for " + targetNodeId + ", key=" + key);
@@ -390,7 +390,7 @@ public class ZeroMQManager {
 
         if (payload != null) {
             try {
-                ZmqMessage<ShoppingList> zm = ZmqMessage.fromBytes(payload, ShoppingList.class);
+                ZeroMQMessage<ShoppingList> zm = ZeroMQMessage.fromBytes(payload, ShoppingList.class);
                 ShoppingList list = zm.getPayload();
                 db.put(key, list.toJson());
                 System.out.println("[ZMQ] Rebalance PUT stored key=" + key);
@@ -428,7 +428,7 @@ public class ZeroMQManager {
 
         System.out.println("[ZMQ] Received forwarded PUT for key=" + key);
         if (payload != null) {
-            ZmqMessage<ShoppingList> zm = ZmqMessage.fromBytes(payload, ShoppingList.class);
+            ZeroMQMessage<ShoppingList> zm = ZeroMQMessage.fromBytes(payload, ShoppingList.class);
             ShoppingList clientList = zm.getPayload();
 
             String existingJson = db.get(key);

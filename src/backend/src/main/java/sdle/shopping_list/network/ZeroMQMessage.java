@@ -9,14 +9,14 @@ import com.fasterxml.jackson.dataformat.smile.SmileFactory;
  * Only carries the typed payload; the outer ZMQ frame already transports the message type.
  */
 //contains either a CRDT operation or a gossip membership list
-public class ZmqMessage<T> {
+public class ZeroMQMessage<T> {
     private T payload;
 
     private static final ObjectMapper SMILE = new ObjectMapper(new SmileFactory());
 
-    public ZmqMessage() {}
+    public ZeroMQMessage() {}
 
-    public ZmqMessage(T payload) {
+    public ZeroMQMessage(T payload) {
         this.payload = payload;
     }
 
@@ -29,8 +29,8 @@ public class ZmqMessage<T> {
     }
 
     // Deserialize from Smile bytes with known payload class
-    public static <T> ZmqMessage<T> fromBytes(byte[] bytes, Class<T> payloadClass) throws Exception {
-        JavaType type = SMILE.getTypeFactory().constructParametricType(ZmqMessage.class, payloadClass);
+    public static <T> ZeroMQMessage<T> fromBytes(byte[] bytes, Class<T> payloadClass) throws Exception {
+        JavaType type = SMILE.getTypeFactory().constructParametricType(ZeroMQMessage.class, payloadClass);
         return SMILE.readValue(bytes, type);
     }
 }
