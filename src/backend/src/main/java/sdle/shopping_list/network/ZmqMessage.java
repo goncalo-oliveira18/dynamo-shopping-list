@@ -8,6 +8,7 @@ import com.fasterxml.jackson.dataformat.smile.SmileFactory;
  * Generic wrapper for messages sent between nodes. Serialized with Smile.
  * Only carries the typed payload; the outer ZMQ frame already transports the message type.
  */
+//contains either a CRDT operation or a gossip membership list
 public class ZmqMessage<T> {
     private T payload;
 
