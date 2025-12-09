@@ -641,8 +641,15 @@ public class ZeroMQManager {
 
         PendingRequest req = new PendingRequest(requestId, 1, future, targetNodeId, "FORWARD_PUT");
         pendingRequests.put(requestId, req);
+        try{
+            ShoppingList shoppingList = ShoppingList.fromJson(value);
+            sendMessage(targetNodeId, "FORWARD_PUT", key, shoppingList.toBinaryJson() , requestId);
+        } catch (Exception e){
+            System.err.println("[ZMQ] Error converting jsonValue to ShoppingList for forwarded PUT key=" + key + ": " + e.getMessage());
+            return;
+        }
 
-        sendMessage(targetNodeId, "FORWARD_PUT", key, value, requestId);
+        
     }
 
     public void sendForwardGet(String targetNodeId, String key, CompletableFuture<String> future) {

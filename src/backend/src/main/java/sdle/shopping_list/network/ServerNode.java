@@ -188,7 +188,7 @@ public class ServerNode {
 
                 // Delegate to ZeroMQManager which handles all the replication logic
                 String finalJson = json;
-                new Thread(() -> zmqManager.replicateToPreferenceList(key, (finalJson), null, null)).start();
+                new Thread(() -> zmqManager.replicateToPreferenceList(key, finalJson, null, null)).start();
 
                 sendResponse(exchange, "Stored key=" + key);
                 return;
