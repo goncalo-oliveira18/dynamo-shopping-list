@@ -3,6 +3,8 @@ package sdle.shopping_list.CRDT;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.time.LocalDate;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 class ShoppingListTest {
@@ -205,6 +207,37 @@ class ShoppingListTest {
 
         shoppingListReplica2.getShoppingListItems().add("apple", shoppingListItem);
         shoppingListReplica1.merge(shoppingListReplica2);
+    }
+
+
+    @Test
+    public void testJsonSerializationAndDeserialization() throws Exception {
+        ShoppingList original = new ShoppingList("Groceries",1);
+
+        // Serialize to JSON
+        String json = original.toJson();
+        assertNotNull(json);
+        assertTrue(json.contains("Groceries"));
+
+        // Deserialize from JSON
+        ShoppingList fromJson = ShoppingList.fromJson(json);
+        assertNotNull(fromJson);
+        assertEquals(original.getId(), fromJson.getId());
+    }
+
+    @Test
+    public void testSmileBinarySerializationAndDeserialization() {
+        ShoppingList original = new ShoppingList("Electronics", 1);
+
+        // Serialize to Smile binary
+        byte[] binary = original.toBinaryJson();
+        assertNotNull(binary);
+        assertTrue(binary.length > 0);
+
+        // Deserialize from Smile binary
+        ShoppingList fromBinary = ShoppingList.fromBinaryJson(binary);
+        assertNotNull(fromBinary);
+        assertEquals(original.getId(), fromBinary.getId());
     }
 
 

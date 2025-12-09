@@ -51,38 +51,41 @@ public class ShoppingList implements Mergeable<ShoppingList> {
         this.deleted.merge(other.deleted);
     }
 
-    public String toJson() throws Exception {
-        ObjectMapper mapper = new ObjectMapper()
-                .registerModule(new JavaTimeModule())
-                .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
-        return mapper.writeValueAsString(this);
-    }
+        public String toJson() throws Exception {
+            ObjectMapper mapper = new ObjectMapper()
+                    .registerModule(new JavaTimeModule())
+                    .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+            return mapper.writeValueAsString(this);
+        }
 
-    // Deserialize JSON string to ShoppingList instance
-    public static ShoppingList fromJson(String json) throws Exception {
-        ObjectMapper mapper = new ObjectMapper()
-                .registerModule(new JavaTimeModule())
-                .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
-        return mapper.readValue(json, ShoppingList.class);
-    }
+        // Deserialize JSON string to ShoppingList instance
+        public static ShoppingList fromJson(String json) throws Exception {
+            ObjectMapper mapper = new ObjectMapper()
+                    .registerModule(new JavaTimeModule())
+                    .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+            return mapper.readValue(json, ShoppingList.class);
+        }
 
-    // Smile binary serialization
-    public byte[] toBinaryJson() {
-        try {
-            SmileMapper smileMapper = new SmileMapper();
-            return smileMapper.writeValueAsBytes(this);
-        } catch (Exception e) {
-            throw new RuntimeException("Failed to serialize shopping list to binary", e);
+        // Smile binary serialization
+        public byte[] toBinaryJson() {
+            try {
+                SmileMapper smileMapper = new SmileMapper();
+                smileMapper.registerModule(new JavaTimeModule());
+                smileMapper.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+                return smileMapper.writeValueAsBytes(this);
+            } catch (Exception e) {
+                throw new RuntimeException("Failed to serialize shopping list to binary", e);
+            }
+        }
+
+        public static ShoppingList fromBinaryJson(byte[] smileData) {
+            try {
+                SmileMapper smileMapper = new SmileMapper();
+                smileMapper.registerModule(new JavaTimeModule());
+                smileMapper.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+                return smileMapper.readValue(smileData, ShoppingList.class);
+            } catch (Exception e) {
+                throw new RuntimeException("Failed to deserialize shopping list from binary", e);
+            }
         }
     }
-
-    // Smile binary deserialization
-    public static ShoppingList fromBinaryJson(byte[] smileData) {
-        try {
-            SmileMapper smileMapper = new SmileMapper();
-            return smileMapper.readValue(smileData, ShoppingList.class);
-        } catch (Exception e) {
-            throw new RuntimeException("Failed to deserialize shopping list from binary", e);
-        }
-    }
-}

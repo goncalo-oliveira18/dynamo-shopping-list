@@ -186,9 +186,9 @@ public class ServerNode {
                 System.out.println("[INFO] Stored key locally: " + key);
 
 
-                ShoppingList finalClientList = ShoppingList.fromJson(json);
                 // Delegate to ZeroMQManager which handles all the replication logic
-                new Thread(() -> zmqManager.replicateToPreferenceList(key, finalClientList.toBinaryJson(), null, null)).start();
+                String finalJson = json;
+                new Thread(() -> zmqManager.replicateToPreferenceList(key, (finalJson), null, null)).start();
 
                 sendResponse(exchange, "Stored key=" + key);
                 return;
