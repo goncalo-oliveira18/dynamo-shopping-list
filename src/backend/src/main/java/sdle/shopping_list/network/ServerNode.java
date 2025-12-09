@@ -20,7 +20,6 @@ import sdle.shopping_list.hashring.HashRingNode;
 import sdle.shopping_list.network.command.Command;
 import sdle.shopping_list.network.command.ForwardGetCommand;
 import sdle.shopping_list.network.command.ForwardPutCommand;
-import sdle.shopping_list.network.command.HintedHandoffCommand;
 
 public class ServerNode {
 
