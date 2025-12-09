@@ -5,6 +5,8 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.concurrent.TimeUnit;
 
 import com.sun.net.httpserver.HttpExchange;
@@ -42,16 +44,61 @@ public class ServerNode {
 
         // HTTP endpoints for client requests\
 
+        // PUT endpoint basically updates shopping list CRDTs with clients
         server.createContext("/put", this::handlePut);
 
+        // GET endpoint retrieves shopping list CRDTs for clients
         server.createContext("/get", this::handleGet);
+
+        // Endpoint to get healthy nodes for clients to use as safe nodes
+        server.createContext("/nodes/healthy", this::handleHealthyNodes);
+        
         // Debug endpoint: returns key hash, coordinator and replication list and performs GET
         server.createContext("/debug/getinfo", this::handleDebugGet);
 
+
+        // Start the HTTP server in a background thread
         new Thread(server::start).start();
 
         // Start ZeroMQ manager for all inter-node communication
         zmqManager.start();
+    }
+
+    /**
+     * Returns a small, shuffled list of currently UP nodes for clients to use as safe seeds.
+     * Example response: [{"id":"node1","host":"127.0.0.1","port":8000}, ...]
+     */
+    private void handleHealthyNodes(HttpExchange exchange) throws IOException {
+        addCorsHeaders(exchange);
+
+        if (exchange.getRequestMethod().equalsIgnoreCase("OPTIONS")) {
+            exchange.sendResponseHeaders(204, -1);
+            return;
+        }
+
+        if (!exchange.getRequestMethod().equalsIgnoreCase("GET")) {
+            exchange.sendResponseHeaders(405, -1);
+            return;
+        }
+
+        List<HashRingNode> up = gossipManager.getUpNodes();
+        if (up == null) up = new ArrayList<>();
+        List<HashRingNode> copy = new ArrayList<>(up);
+        Collections.shuffle(copy);
+
+        int limit = Math.min(3, copy.size());
+        StringBuilder sb = new StringBuilder();
+        sb.append("[");
+        for (int i = 0; i < limit; i++) {
+            HashRingNode n = copy.get(i);
+            if (i > 0) sb.append(",");
+            sb.append("{\"id\":\"").append(escapeJson(n.getNodeId())).append("\",")
+              .append("\"host\":\"").append(escapeJson(n.getNodeAddress())).append("\",")
+              .append("\"port\":").append(n.getNodePort()).append("}");
+        }
+        sb.append("]");
+
+        sendResponse(exchange, sb.toString());
     }
 
     /**
@@ -78,6 +125,13 @@ public class ServerNode {
      */
     // java
     private void handlePut(HttpExchange exchange) throws IOException {
+        addCorsHeaders(exchange);
+
+        if (exchange.getRequestMethod().equalsIgnoreCase("OPTIONS")) {
+            exchange.sendResponseHeaders(204, -1);
+            return;
+        }
+
         if (!exchange.getRequestMethod().equalsIgnoreCase("PUT")) {
             exchange.sendResponseHeaders(405, -1);
             return;
@@ -91,6 +145,8 @@ public class ServerNode {
                 exchange.sendResponseHeaders(400, -1);
                 return;
             }
+
+            addCoordinatorHeader(exchange, key);
 
             String json = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
             System.out.println("Received PUT for key=" + key + " json=" + json);
@@ -191,6 +247,13 @@ public class ServerNode {
      *    back to outdated replicas to ensure eventual consistency.
      */
     private void handleGet(HttpExchange exchange) throws IOException {
+        addCorsHeaders(exchange);
+
+        if (exchange.getRequestMethod().equalsIgnoreCase("OPTIONS")) {
+            exchange.sendResponseHeaders(204, -1);
+            return;
+        }
+
         if (!exchange.getRequestMethod().equalsIgnoreCase("GET")) {
             exchange.sendResponseHeaders(405, -1);
             return;
@@ -203,6 +266,7 @@ public class ServerNode {
             exchange.sendResponseHeaders(400, -1);
             return;
         }
+        addCoordinatorHeader(exchange, key);
         List<HashRingNode> preferenceList = clusterRing.getPreferenceList(key);
         
         // Check if I am in the preference list
@@ -288,9 +352,31 @@ public class ServerNode {
      * Utility: send response
      */
     private void sendResponse(HttpExchange exchange, String response) throws IOException {
+        addCorsHeaders(exchange);
         exchange.sendResponseHeaders(200, response.getBytes().length);
         try (OutputStream os = exchange.getResponseBody()) {
             os.write(response.getBytes());
+        }
+    }
+
+    /**
+     * Utility: apply permissive CORS headers for browser clients
+     */
+    private void addCorsHeaders(HttpExchange exchange) {
+        exchange.getResponseHeaders().set("Access-Control-Allow-Origin", "*");
+        exchange.getResponseHeaders().set("Access-Control-Allow-Headers", "Content-Type");
+        exchange.getResponseHeaders().set("Access-Control-Allow-Methods", "GET, PUT, OPTIONS");
+        exchange.getResponseHeaders().set("Access-Control-Expose-Headers", "X-Coordinator-Address, X-Coordinator-Port");
+    }
+
+    /**
+     * Utility: include coordinator info so clients can route directly next time
+     */
+    private void addCoordinatorHeader(HttpExchange exchange, String key) {
+        HashRingNode coordinator = clusterRing.getCoordinator(key);
+        if (coordinator != null) {
+            exchange.getResponseHeaders().set("X-Coordinator-Address", coordinator.getNodeAddress());
+            exchange.getResponseHeaders().set("X-Coordinator-Port", String.valueOf(coordinator.getNodePort()));
         }
     }
 

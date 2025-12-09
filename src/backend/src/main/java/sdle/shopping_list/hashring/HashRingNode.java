@@ -6,8 +6,8 @@ public class HashRingNode {
     private String nodeId;
     private String nodeAddress;
     private Integer nodePort;
-    private  Integer numVirtualNodes;
-    private  Integer weight;
+    private Integer numVirtualNodes;
+    private Integer weight;
 
     public HashRingNode(String nodeId, String nodeAddress, Integer nodePort, Integer numVirtualNodes, Integer weight) {
         this.nodeId = nodeId;

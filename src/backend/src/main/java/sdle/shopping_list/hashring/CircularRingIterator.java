@@ -1,7 +1,5 @@
 package sdle.shopping_list.hashring;
 
-import sdle.shopping_list.hashring.HashRingNode;
-
 import java.util.Iterator;
 import java.util.NoSuchElementException;
 import java.util.TreeMap;

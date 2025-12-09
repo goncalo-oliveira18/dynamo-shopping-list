@@ -1,9 +1,121 @@
 import { useEffect, useState, useCallback, useRef } from "react"
 import { ShoppingList } from "../lib/crdts/ShoppingList.js"
-import { loadListSnapshot, saveListSnapshot } from "../lib/storage/shoppingListStore"
+import {
+  loadCoordinatorHint,
+  loadListSnapshot,
+  loadSafeNodes,
+  saveCoordinatorHint,
+  saveListSnapshot,
+  saveSafeNodes,
+} from "../lib/storage/shoppingListStore"
 
-const API_BASE = "/api/lists"
+const DEFAULT_SAFE_NODES = [
+  "http://localhost:8000",
+  "http://localhost:8001",
+  "http://localhost:8002",
+]
+
+// Per-list coordinator cache (in-memory). Updated from response headers.
+const coordinatorCache = new Map<string, string>()
 const SYNC_INTERVAL_MS = 5000
+const SAFE_REFRESH_MS = 5 * 60 * 1000
+
+let safeNodesCache = [...DEFAULT_SAFE_NODES]
+let safeNodesLoaded = false
+let safeNodesLoadPromise: Promise<void> | null = null
+
+async function ensureSafeNodesLoaded() {
+  if (safeNodesLoaded) return
+  if (!safeNodesLoadPromise) {
+    safeNodesLoadPromise = (async () => {
+      try {
+        const saved = await loadSafeNodes()
+        if (saved.length > 0) {
+          safeNodesCache = saved.slice(0, 3)
+        }
+      } catch (err) {
+        console.warn("Failed to load safe nodes", err)
+      } finally {
+        safeNodesLoaded = true
+      }
+    })()
+  }
+  await safeNodesLoadPromise
+}
+
+async function refreshSafeNodes(listId: string) {
+  await ensureSafeNodesLoaded()
+  const candidates = [] as string[]
+  const cached = coordinatorCache.get(listId)
+  if (cached) candidates.push(cached)
+  for (const node of safeNodesCache.slice(0, 3)) {
+    if (!candidates.includes(node)) candidates.push(node)
+  }
+  for (const base of candidates) {
+    try {
+      const res = await fetch(`${base}/nodes/healthy`, { cache: "no-store" })
+      if (!res.ok) continue
+      const data = (await res.json()) as Array<{ host?: string; port?: number }>
+      const next = data
+        .map(n => (n.host && n.port ? `http://${n.host}:${n.port}` : null))
+        .filter((v): v is string => Boolean(v))
+      if (next.length > 0) {
+        // Deduplicate and trim to at most 3
+        const dedup = Array.from(new Set(next)).slice(0, 3)
+        safeNodesCache = dedup
+        void saveSafeNodes(safeNodesCache)
+        return
+      }
+    } catch (err) {
+      // ignore and try next
+    }
+  }
+}
+
+async function fetchWithRouting(listId: string, path: string, init?: RequestInit) {
+  await ensureSafeNodesLoaded()
+  const candidates = [] as string[]
+  let cached = coordinatorCache.get(listId)
+
+  if (!cached) {
+    try {
+      const persisted = await loadCoordinatorHint(listId)
+      if (persisted) {
+        cached = persisted
+        coordinatorCache.set(listId, persisted)
+      }
+    } catch (err) {
+      console.warn("Failed to load coordinator hint", err)
+    }
+  }
+
+  if (cached) candidates.push(cached)
+  for (const node of safeNodesCache) {
+    if (!candidates.includes(node)) candidates.push(node)
+  }
+
+  let lastError: unknown = null
+  for (const base of candidates) {
+    try {
+      const res = await fetch(`${base}${path}`, init)
+      const addr = res.headers.get("X-Coordinator-Address")?.trim()
+      const port = res.headers.get("X-Coordinator-Port")?.trim()
+      if (addr && port) {
+        const nextCoord = `http://${addr}:${port}`
+        coordinatorCache.set(listId, nextCoord)
+        void saveCoordinatorHint(listId, nextCoord)
+      }
+      if (!res.ok) {
+        lastError = new Error(`HTTP ${res.status}`)
+        continue
+      }
+      return res
+    } catch (err) {
+      lastError = err
+    }
+  }
+  throw lastError ?? new Error("All nodes failed")
+}
 
 export function useShoppingList(listId: string, replicaId: number) {
   const [list, setList] = useState(() => new ShoppingList(listId, replicaId))
@@ -31,7 +143,7 @@ export function useShoppingList(listId: string, replicaId: number) {
     console.log("snapshot sent to server:", snapshot.toSerializable())
     if (!listId) return
     try {
-      await fetch(`${API_BASE}/${listId}`, {
+      await fetchWithRouting(listId, `/put?key=${encodeURIComponent(listId)}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(snapshot.toSerializable()),
@@ -71,7 +183,7 @@ export function useShoppingList(listId: string, replicaId: number) {
   const pullFromServer = useCallback(async () => {
     if (!listId) return null
     try {
-      const res = await fetch(`${API_BASE}/${listId}`, { cache: "no-store" })
+      const res = await fetchWithRouting(listId, `/get?key=${encodeURIComponent(listId)}`, { cache: "no-store" })
       if (!res.ok) return null
       return res.json()
     } catch (error) {
@@ -112,12 +224,17 @@ export function useShoppingList(listId: string, replicaId: number) {
     if (!listId) return
     let cancelled = false
     void syncOnce()
+    void refreshSafeNodes(listId)
     const interval = window.setInterval(() => {
       if (!cancelled) void syncOnce()
     }, SYNC_INTERVAL_MS)
+    const safeInterval = window.setInterval(() => {
+      if (!cancelled) void refreshSafeNodes(listId)
+    }, SAFE_REFRESH_MS)
     return () => {
       cancelled = true
       window.clearInterval(interval)
+      window.clearInterval(safeInterval)
     }
   }, [listId, syncOnce])
 

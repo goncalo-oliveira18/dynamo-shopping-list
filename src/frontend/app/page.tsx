@@ -10,6 +10,7 @@ import { listListSnapshots, type StoredListRecord } from "@/lib/storage/shopping
 
 export default function Home() {
   const router = useRouter()
+  const backendBase = (process.env.NEXT_PUBLIC_CRDT_SERVER ?? "http://localhost:8001").trim()
   const [isCreating, setIsCreating] = useState(false)
   const [error, setError] = useState("")
   const [storedLists, setStoredLists] = useState<StoredListRecord[]>([])
@@ -26,7 +27,7 @@ export default function Home() {
     const newId = crypto.randomUUID()
     const list = new ShoppingList(newId, 0)
     try {
-      const response = await fetch(`/api/lists/${newId}`, {
+      const response = await fetch(`${backendBase}/put?key=${encodeURIComponent(newId)}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(list.toSerializable()),
@@ -52,7 +53,7 @@ export default function Home() {
     setJoinError("")
     setIsJoining(true)
     try {
-      const res = await fetch(`/api/lists/${trimmed}`, { cache: "no-store" })
+      const res = await fetch(`${backendBase}/get?key=${encodeURIComponent(trimmed)}`, { cache: "no-store" })
       if (!res.ok) {
         throw new Error(res.status === 404 ? "List not found" : "Unable to verify list")
       }

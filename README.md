@@ -6,6 +6,9 @@
 ./gradlew run --args="node1 8000"
 ./gradlew run --args="node2 8001"
 ./gradlew run --args="node3 8002"
+./gradlew run --args="node4 8003"
+./gradlew run --args="node5 8004"
+./gradlew run --args="node6 8005"
 ```
 #### Nodes
 ```
