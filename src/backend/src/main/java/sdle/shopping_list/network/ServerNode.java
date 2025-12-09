@@ -17,7 +17,6 @@ import sdle.shopping_list.database.DatabaseManager;
 import sdle.shopping_list.gossip.GossipManager;
 import sdle.shopping_list.hashring.HashRing;
 import sdle.shopping_list.hashring.HashRingNode;
-import sdle.shopping_list.network.command.Command;
 import sdle.shopping_list.network.command.ForwardGetCommand;
 import sdle.shopping_list.network.command.ForwardPutCommand;
 
@@ -55,10 +54,6 @@ public class ServerNode {
 
         // Endpoint to get healthy nodes for clients to use as safe nodes
         server.createContext("/nodes/healthy", this::handleHealthyNodes);
-        
-        // Debug endpoint: returns key hash, coordinator and replication list and performs GET
-        server.createContext("/debug/getinfo", this::handleDebugGet);
-
 
         // Start the HTTP server in a background thread
         new Thread(server::start).start();
@@ -403,113 +398,6 @@ public class ServerNode {
         return nodeInfo;
     }
 
-    /**
-     * Debug handler: returns key hash, coordinator, replication list and
-     * performs GET
-     *
-     * NOTE: This handler is for debugging and development purposes only.
-     * It is not production-grade code and is intended to help verify correctness
-     * and cluster state during development.
-     */
-    private void handleDebugGet(HttpExchange exchange) throws IOException {
-        if (!exchange.getRequestMethod().equalsIgnoreCase("GET")) {
-            exchange.sendResponseHeaders(405, -1);
-            return;
-        }
-
-        String query = exchange.getRequestURI().getQuery();
-        String key = getQueryParam(query, "key");
-        if (key == null) {
-            exchange.sendResponseHeaders(400, -1);
-            return;
-        }
-
-        // Get coordinator and replica list
-        HashRingNode coordinator = clusterRing.getCoordinator(key);
-        List<HashRingNode> replicas = clusterRing.getPreferenceList(key);
-
-        // Determine if this node is part of the preference list (a replica)
-        boolean iAmInPreferenceList = replicas.stream()
-                .anyMatch(r -> r.getNodeId().equals(nodeInfo.getNodeId()));
-
-        // Try to obtain the value:
-        // - If this node is in the preference list: read locally (do NOT redirect to coordinator)
-        // - Otherwise: perform the existing behavior and forward to coordinator (if present & up)
-        String value = null;
-        if (iAmInPreferenceList) {
-            value = db.get(key);
-            // Note: per requirement, do NOT forward to coordinator even if local value is null.
-        } else {
-            // Node is not in preference list -> forward to coordinator (if available)
-            if (coordinator == null) {
-                exchange.sendResponseHeaders(404, -1);
-                return;
-            }
-            List<HashRingNode> upNodes = gossipManager.getUpNodes();
-            boolean coordinatorIsUp = upNodes.stream()
-                    .anyMatch(n -> n.getNodeId().equals(coordinator.getNodeId()));
-            if (!coordinatorIsUp) {
-                exchange.sendResponseHeaders(503, -1);
-                return;
-            }
-            try {
-                ForwardGetCommand cmd = new ForwardGetCommand(coordinator.getNodeId(), key);
-                zmqManager.submitCommand(cmd);
-                value = cmd.getFuture().get(5, TimeUnit.SECONDS);
-            } catch (Exception e) {
-                System.err.println("[ERROR] Failed forwarding GET (debug): " + e.getMessage());
-                exchange.sendResponseHeaders(502, -1);
-                return;
-            }
-        }
-
-        // Build a pretty JSON response; exclude coordinator from replicas to avoid duplication
-        String indent = "  ";
-        StringBuilder sb = new StringBuilder();
-        sb.append("{\n");
-        sb.append(indent).append("\"key\": \"").append(escapeJson(key)).append("\",\n");
-
-        sb.append(indent).append("\"coordinator\": ");
-        if (coordinator != null) {
-            sb.append("{\n");
-            sb.append(indent).append(indent).append("\"id\": \"").append(escapeJson(coordinator.getNodeId())).append("\",\n");
-            sb.append(indent).append(indent).append("\"host\": \"").append(escapeJson(coordinator.getNodeAddress())).append("\",\n");
-            sb.append(indent).append(indent).append("\"port\": ").append(coordinator.getNodePort()).append("\n");
-            sb.append(indent).append("},\n");
-        } else {
-            sb.append("null,\n");
-        }
-
-        sb.append(indent).append("\"replicas\": [\n");
-        // Only include replicas that are NOT the coordinator
-        boolean first = true;
-        for (HashRingNode r : replicas) {
-            if (coordinator != null && r.getNodeId().equals(coordinator.getNodeId())) {
-                continue;
-            }
-            if (!first) {
-                sb.append(",\n");
-            }
-            sb.append(indent).append(indent).append("{\n");
-            sb.append(indent).append(indent).append(indent).append("\"id\": \"").append(escapeJson(r.getNodeId())).append("\",\n");
-            sb.append(indent).append(indent).append(indent).append("\"host\": \"").append(escapeJson(r.getNodeAddress())).append("\",\n");
-            sb.append(indent).append(indent).append(indent).append("\"port\": ").append(r.getNodePort()).append("\n");
-            sb.append(indent).append(indent).append("}");
-            first = false;
-        }
-        sb.append("\n").append(indent).append("],\n");
-
-        sb.append(indent).append("\"value\": ");
-        if (value != null) {
-            String escapedValue = escapeJson(value);
-            sb.append("\"").append(escapedValue).append("\"");
-        } else {
-            sb.append("null");
-        }
-        sb.append("\n}");
-
-        sendResponse(exchange, sb.toString());
-    }
 
     // Small helper to escape quotes and backslashes for rudimentary JSON safety
     private String escapeJson(String s) {
