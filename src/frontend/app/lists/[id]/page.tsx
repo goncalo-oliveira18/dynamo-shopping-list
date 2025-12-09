@@ -21,7 +21,6 @@ export default function ShoppingListPage() {
   const [targetQuantity, setTargetQuantity] = useState("1")
   const [formError, setFormError] = useState("")
   const replicaId = useReplicaId()
-  console.log("Replica ID:", replicaId)
 
   const rawId = typeof params?.id === "string" ? params.id : Array.isArray(params?.id) ? params?.id[0] : undefined
 
