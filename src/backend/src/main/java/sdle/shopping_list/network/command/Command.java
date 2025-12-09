@@ -1,4 +1,6 @@
-package sdle.shopping_list.network;
+package sdle.shopping_list.network.command;
+
+import sdle.shopping_list.network.ZeroMQManager;
 
 import java.util.concurrent.CompletableFuture;
 

@@ -27,6 +27,7 @@ import sdle.shopping_list.gossip.MembershipEntry;
 import sdle.shopping_list.gossip.MembershipState;
 import sdle.shopping_list.hashring.HashRing;
 import sdle.shopping_list.hashring.HashRingNode;
+import sdle.shopping_list.network.command.Command;
 
 /**
  * ZeroMQ manager: sends and receives messages between nodes. Structured payloads

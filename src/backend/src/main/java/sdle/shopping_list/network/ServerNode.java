@@ -17,6 +17,10 @@ import sdle.shopping_list.database.DatabaseManager;
 import sdle.shopping_list.gossip.GossipManager;
 import sdle.shopping_list.hashring.HashRing;
 import sdle.shopping_list.hashring.HashRingNode;
+import sdle.shopping_list.network.command.Command;
+import sdle.shopping_list.network.command.ForwardGetCommand;
+import sdle.shopping_list.network.command.ForwardPutCommand;
+import sdle.shopping_list.network.command.HintedHandoffCommand;
 
 public class ServerNode {
 
@@ -514,56 +518,4 @@ public class ServerNode {
     }
 }
 
-class HintedHandoffCommand extends Command {
 
-    private final String surrogateNodeId;
-    private final String targetNodeId;
-    private final String key;
-    private final String value;
-
-    public HintedHandoffCommand(String surrogateNodeId, String targetNodeId, String key, String value) {
-        this.surrogateNodeId = surrogateNodeId;
-        this.targetNodeId = targetNodeId;
-        this.key = key;
-        this.value = value;
-    }
-
-    @Override
-    public void execute(ZeroMQManager zmqManager) {
-        zmqManager.sendHintedHandoff(surrogateNodeId, targetNodeId, key, value);
-    }
-}
-
-class ForwardPutCommand extends Command {
-
-    private final String targetNodeId;
-    private final String key;
-    private final String value;
-
-    public ForwardPutCommand(String targetNodeId, String key, String value) {
-        this.targetNodeId = targetNodeId;
-        this.key = key;
-        this.value = value;
-    }
-
-    @Override
-    public void execute(ZeroMQManager zmqManager) {
-        zmqManager.sendForwardPut(targetNodeId, key, value, future);
-    }
-}
-
-class ForwardGetCommand extends Command {
-
-    private final String targetNodeId;
-    private final String key;
-
-    public ForwardGetCommand(String targetNodeId, String key) {
-        this.targetNodeId = targetNodeId;
-        this.key = key;
-    }
-
-    @Override
-    public void execute(ZeroMQManager zmqManager) {
-        zmqManager.sendForwardGet(targetNodeId, key, future);
-    }
-}
