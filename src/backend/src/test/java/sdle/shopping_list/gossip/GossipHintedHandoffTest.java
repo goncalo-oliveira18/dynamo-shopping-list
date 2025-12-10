@@ -40,7 +40,8 @@ class GossipHintedHandoffTest {
         hashRing.setReplicationFactor(3);
         
         selfNode = new HashRingNode("node1", "localhost", 8080, 150, 1);
-        hashRing.addNode(selfNode);
+        List<HashRingNode> initialNodes = new ArrayList<>(List.of(selfNode));
+        hashRing.updateNodes(initialNodes);
     }
 
     @AfterEach

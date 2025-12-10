@@ -4,10 +4,12 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
-import java.util.List;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -294,6 +296,7 @@ public class ServerNode {
             
             if (isUp) {
                 try {
+                    System.out.println("[INFO] Forwarding GET for key=" + key + " to node=" + replica.getNodeId());
                     ForwardGetCommand cmd = new ForwardGetCommand(replica.getNodeId(), key);
                     zmqManager.submitCommand(cmd);
                     String response = cmd.getFuture().get(5, TimeUnit.SECONDS);
@@ -420,51 +423,61 @@ public class ServerNode {
             exchange.sendResponseHeaders(400, -1);
             return;
         }
-
-        // Get coordinator and replica list
+        // 1. Identification
         HashRingNode coordinator = clusterRing.getCoordinator(key);
         List<HashRingNode> replicas = clusterRing.getPreferenceList(key);
 
-        // Determine if this node is part of the preference list (a replica)
+        // 2. Local Check
         boolean iAmInPreferenceList = replicas.stream()
                 .anyMatch(r -> r.getNodeId().equals(nodeInfo.getNodeId()));
 
-        // Try to obtain the value:
-        // - If this node is in the preference list: read locally (do NOT redirect to coordinator)
-        // - Otherwise: perform the existing behavior and forward to coordinator (if present & up)
         String value = null;
+        String sourceNode = null; // Debug info: who actually gave us the data?
+
         if (iAmInPreferenceList) {
             value = db.get(key);
-            // Note: per requirement, do NOT forward to coordinator even if local value is null.
-        } else {
-            // Node is not in preference list -> forward to coordinator (if available)
-            if (coordinator == null) {
-                exchange.sendResponseHeaders(404, -1);
-                return;
-            }
+            sourceNode = "local (" + nodeInfo.getNodeId() + ")";
+        } else {            
             List<HashRingNode> upNodes = gossipManager.getUpNodes();
-            boolean coordinatorIsUp = upNodes.stream()
-                    .anyMatch(n -> n.getNodeId().equals(coordinator.getNodeId()));
-            if (!coordinatorIsUp) {
-                exchange.sendResponseHeaders(503, -1);
-                return;
+            boolean valueFound = false;
+
+            // Loop through replicas (Coordinator is usually at index 0)
+            for (HashRingNode replica : replicas) {
+                boolean isUp = upNodes.stream()
+                        .anyMatch(n -> n.getNodeId().equals(replica.getNodeId()));
+
+                if (isUp) {
+                    try {
+                        System.out.println("[DEBUG] DebugGet: Trying to fetch from " + replica.getNodeId());
+                        ForwardGetCommand cmd = new ForwardGetCommand(replica.getNodeId(), key);
+                        zmqManager.submitCommand(cmd);
+                        // Wait for response
+                        value = cmd.getFuture().get(2, TimeUnit.SECONDS); 
+                        valueFound = true;
+                        sourceNode = "remote (" + replica.getNodeId() + ")";
+                        break; // Success! We got the data.
+                    } catch (InterruptedException | ExecutionException | TimeoutException e) {
+                        System.err.println("[WARN] DebugGet: Failed to fetch from " + replica.getNodeId() + ". Trying next...");
+                        // Continue to next node in loop
+                    }
+                }
             }
-            try {
-                ForwardGetCommand cmd = new ForwardGetCommand(coordinator.getNodeId(), key);
-                zmqManager.submitCommand(cmd);
-                value = cmd.getFuture().get(5, TimeUnit.SECONDS);
-            } catch (Exception e) {
-                System.err.println("[ERROR] Failed forwarding GET (debug): " + e.getMessage());
-                exchange.sendResponseHeaders(502, -1);
+
+            if (!valueFound) {
+                // If we iterated everyone and failed, then we return error
+                exchange.sendResponseHeaders(503, -1);
                 return;
             }
         }
 
-        // Build a pretty JSON response; exclude coordinator from replicas to avoid duplication
+        // 4. Build JSON Response
         String indent = "  ";
         StringBuilder sb = new StringBuilder();
         sb.append("{\n");
         sb.append(indent).append("\"key\": \"").append(escapeJson(key)).append("\",\n");
+        
+        // Add Source info (Useful for debugging!)
+        sb.append(indent).append("\"fetched_from\": \"").append(escapeJson(sourceNode)).append("\",\n");
 
         sb.append(indent).append("\"coordinator\": ");
         if (coordinator != null) {
@@ -478,15 +491,12 @@ public class ServerNode {
         }
 
         sb.append(indent).append("\"replicas\": [\n");
-        // Only include replicas that are NOT the coordinator
         boolean first = true;
         for (HashRingNode r : replicas) {
             if (coordinator != null && r.getNodeId().equals(coordinator.getNodeId())) {
                 continue;
             }
-            if (!first) {
-                sb.append(",\n");
-            }
+            if (!first) sb.append(",\n");
             sb.append(indent).append(indent).append("{\n");
             sb.append(indent).append(indent).append(indent).append("\"id\": \"").append(escapeJson(r.getNodeId())).append("\",\n");
             sb.append(indent).append(indent).append(indent).append("\"host\": \"").append(escapeJson(r.getNodeAddress())).append("\",\n");

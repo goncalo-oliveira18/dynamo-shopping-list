@@ -1,6 +1,7 @@
 package sdle.shopping_list;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
@@ -27,33 +28,29 @@ public class Main {
         int port = Integer.parseInt(args[1]);
 
         boolean isSeedNode = false;
-        HashRingNode selfNode;
+        HashRingNode selfNode = null;
 
-        if (nodeId.equals("node1") && port == 8000) {
-            isSeedNode = true;
-            selfNode = seed1;
-        } else if (nodeId.equals("node2") && port == 8001) {
-            isSeedNode = true;
-            selfNode = seed2;
-        } else if (nodeId.equals("node3") && port == 8002) {
-            isSeedNode = true;
-            selfNode = seed3;
-        } else {
-            // For non-seed nodes, create a new node with 5 virtual nodes
-            selfNode = new HashRingNode(nodeId, "127.0.0.1", port, 5, 1);
+        for (HashRingNode seed : seedNodes) {
+            if (seed.getNodeId().equals(nodeId) && seed.getNodePort() == port) {
+                isSeedNode = true;
+                selfNode = seed;
+                break;
+            }
+        }
+
+        // If not a seed, create a new node definition
+        if (selfNode == null) {
+            selfNode = new HashRingNode(nodeId, "127.0.0.1", port, 150, 1);
         }
 
         // Create HashRing with replication factor 3 (just means preference list size is 3)
         HashRing hashRing = new HashRing();
-        for (HashRingNode seedNode : seedNodes) {
-            hashRing.addNode(seedNode);
+        List<HashRingNode> initialNodes = new ArrayList<>(seedNodes);
+        if(!isSeedNode) {
+            initialNodes.add(selfNode);
         }
 
-        // Add self node only if it's not already in the seed nodes
-        if (!isSeedNode) {
-            hashRing.addNode(selfNode);
-        }
-
+        hashRing.updateNodes(initialNodes);
         hashRing.printRing();
 
         // data_<nodeId> as dir used by rocksdb

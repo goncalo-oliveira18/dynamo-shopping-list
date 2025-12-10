@@ -11,50 +11,98 @@ import sdle.shopping_list.hashring.hasher.NodeHasher;
 
 public class HashRing {
 
-    private List<HashRingNode> nodeList = new ArrayList<>();
-    private TreeMap<Integer, HashRingNode> ring = new TreeMap<>();
+    // volatile ensures that when we swap the reference, all threads see it immediately.
+    private volatile TreeMap<Integer, HashRingNode> ring;
+    private volatile List<HashRingNode> nodeList;
 
-    private NodeHasher hasher = new MD5NodeHasher();
-    private int replicationFactor = 3; // Number of nodes in the preference list
+    private final NodeHasher hasher = new MD5NodeHasher();
+    private int replicationFactor = 3; 
 
-    public void addNode(HashRingNode node) {
-        nodeList.add(node);
-        for (int i = 0; i < node.getNumVirtualNodes(); i++) {
-            int hash = hasher.computeHash(node.getNodeId() + "-" + i);
-            ring.put(hash, node);
-        }
+    /**
+     * Public Constructor for the main application startup.
+     */
+    public HashRing() {
+        this.ring = new TreeMap<>();
+        this.nodeList = new ArrayList<>();
     }
 
-    public void removeNode(HashRingNode node) {
-        nodeList.remove(node);
-        for (int i = 0; i < node.getNumVirtualNodes(); i++) {
-            int hash = hasher.computeHash(node.getNodeId() + "-" + i);
-            ring.remove(hash);
+    /**
+     * Private Constructor used ONLY for creating O(1) snapshots.
+     */
+    private HashRing(TreeMap<Integer, HashRingNode> ring, List<HashRingNode> nodeList, int replicationFactor) {
+        this.ring = ring;
+        this.nodeList = nodeList;
+        this.replicationFactor = replicationFactor;
+    }
+
+    /**
+     * Returns an instantaneous snapshot of the current ring state.
+     * Complexity: O(1)
+     */
+    public HashRing snapshot() {
+        return new HashRing(this.ring, this.nodeList, this.replicationFactor);
+    }
+
+    /**
+     * Update the ring with a new set of nodes.
+     * Strategy: Build new structures entirely, then atomic swap.
+     * Complexity: O(N * V) where V is virtual nodes.
+     */
+    public synchronized void updateNodes(List<HashRingNode> newNodes) {
+        // Build the new ring and list from scratch
+        TreeMap<Integer, HashRingNode> newRing = new TreeMap<>();
+        List<HashRingNode> newNodeList = new ArrayList<>(newNodes);
+
+        for (HashRingNode node : newNodes) {
+            for (int i = 0; i < node.getNumVirtualNodes(); i++) {
+                int hash = hasher.computeHash(node.getNodeId() + "-" + i);
+                newRing.put(hash, node);
+            }
         }
+
+        // Atomic Swap (volatile write)
+        // Readers will switch to the new ring immediately after this line.
+        this.ring = newRing;
+        this.nodeList = newNodeList;
+
+        System.out.println("[HASHRING] Updated. Physical: " + nodeList.size() + ", Virtual: " + ring.size());
     }
 
     public HashRingNode getNode(String key) {
-        if (ring.isEmpty()) return null;
+        // Capture local reference for consistency
+        TreeMap<Integer, HashRingNode> currentRing = this.ring;
+        
+        if (currentRing.isEmpty()) return null;
         int hash = hasher.computeHash(key);
-        var entry = ring.ceilingEntry(hash);
-        if (entry == null) entry = ring.firstEntry();
+        var entry = currentRing.ceilingEntry(hash);
+        if (entry == null) entry = currentRing.firstEntry();
         return entry.getValue();
     }
 
     public HashRingNode getNextHashRingNode(HashRingNode node){
-        if (ring.isEmpty()) return null;
+        TreeMap<Integer, HashRingNode> currentRing = this.ring;
+        
+        if (currentRing.isEmpty()) return null;
         int hash = hasher.computeHash(node.getNodeId());
-        CircularRingIterator it = new CircularRingIterator(ring, hash);
+        
+        // Iterator uses the local reference
+        CircularRingIterator it = new CircularRingIterator(currentRing, hash);
         return it.next();
     }
 
-    // New method: get preference list of nodes for a key
     public List<HashRingNode> getPreferenceList(String key) {
+        // Capture local reference for consistency
+        TreeMap<Integer, HashRingNode> currentRing = this.ring;
+        
         List<HashRingNode> preferenceList = new ArrayList<>();
-        if (ring.isEmpty()) return preferenceList;
+        if (currentRing.isEmpty()) return preferenceList;
+        
         int hash = hasher.computeHash(key);
-        CircularRingIterator it = new CircularRingIterator(ring, hash);
+        
+        // Pass the captured reference to the iterator
+        CircularRingIterator it = new CircularRingIterator(currentRing, hash);
         Set<String> seenNodes = new HashSet<>();
+        
         while (preferenceList.size() < replicationFactor && it.hasNext()) {
             HashRingNode node = it.next();
             if (!seenNodes.contains(node.getNodeId())) {
@@ -68,58 +116,23 @@ public class HashRing {
     public HashRingNode getCoordinator(String key) {
         List<HashRingNode> preferenceList = getPreferenceList(key);
         if (preferenceList.isEmpty()) {
-            return null; // No nodes in ring
+            return null;
         }
-        return preferenceList.get(0); // First node is the coordinator
+        return preferenceList.get(0);
     }
 
-    /**
-     * Update the ring with a new set of nodes.
-     * This is called by GossipManager when membership changes.
-     * Efficiently updates by comparing old and new node lists.
-     */
-    public synchronized void updateNodes(List<HashRingNode> newNodes) {
-        // Create a set of new node IDs for quick lookup
-        Set<String> newNodeIds = new HashSet<>();
-        for (HashRingNode node : newNodes) {
-            newNodeIds.add(node.getNodeId());
-        }
-
-        // Remove nodes that are no longer in the new list
-        List<HashRingNode> toRemove = new ArrayList<>();
-        for (HashRingNode node : nodeList) {
-            if (!newNodeIds.contains(node.getNodeId())) {
-                toRemove.add(node);
-            }
-        }
-        for (HashRingNode node : toRemove) {
-            removeNode(node);
-        }
-
-        // Add new nodes that weren't in the old list
-        Set<String> currentNodeIds = new HashSet<>();
-        for (HashRingNode node : nodeList) {
-            currentNodeIds.add(node.getNodeId());
-        }
-        for (HashRingNode node : newNodes) {
-            if (!currentNodeIds.contains(node.getNodeId())) {
-                addNode(node);
-            }
-        }
-
-        System.out.println("[HASHRING] Updated with " + nodeList.size() + " physical nodes and " + ring.size() + " virtual nodes");
-    }
-
-    /**
-     * Get all nodes currently in the ring.
-     */
     public synchronized List<HashRingNode> getAllNodes() {
-        return new ArrayList<>(nodeList);
+        return new ArrayList<>(this.nodeList);
+    }
+    
+    public List<HashRingNode> getNodes() {
+        return new ArrayList<>(this.nodeList);
     }
 
     public void printRing() {
+        TreeMap<Integer, HashRingNode> currentRing = this.ring;
         System.out.println("HashRing Nodes:");
-        for (var entry : ring.entrySet()) {
+        for (var entry : currentRing.entrySet()) {
             System.out.println(entry.getKey() + " -> " + entry.getValue().getNodeId());
         }
     }
@@ -130,9 +143,5 @@ public class HashRing {
 
     public void setReplicationFactor(int replicationFactor) {
         this.replicationFactor = replicationFactor;
-    }
-
-    public List<HashRingNode> getNodes() {
-        return new ArrayList<>(nodeList);
     }
 }

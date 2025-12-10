@@ -232,7 +232,6 @@ public class ZeroMQManager {
             existingList.merge(clientList);
             value = existingList.toJson();
         }
-        
         db.put(key, value);
         System.out.println("[ZMQ] Replica PUT stored key=" + key);
         // Send ACK with requestId
@@ -462,7 +461,6 @@ public class ZeroMQManager {
             existingList.merge(clientList);
             value = existingList.toJson();
         }
-        
         // Store locally (I am in the preference list)
         db.put(key, value);
         System.out.println("[ZMQ] Stored forwarded PUT key=" + key);

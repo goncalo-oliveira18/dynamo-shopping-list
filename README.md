@@ -20,8 +20,8 @@ curl -X PUT "http://127.0.0.1:8000/put?key=apple" -d '{"price": 1.99, "stock": 1
 ```
 ## Example
 ```
-curl -X PUT "http://127.0.0.1:6000/put?key=test" -d '{"value":"world"}' -H "Content-Type: application/json"
-curl "http://127.0.0.1:6000/get?key=test"
+curl -X PUT "http://127.0.0.1:8000/put?key=test" -d '{"value":"world"}' -H "Content-Type: application/json"
+curl "http://127.0.0.1:8000/get?key=test"
 ```
 
 Here is the updated README section including the **failure-based transition logic** in a clean, consistent way, without changing your LEAVING behavior.
