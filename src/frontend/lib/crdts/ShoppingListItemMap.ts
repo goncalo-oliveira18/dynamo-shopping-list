@@ -67,8 +67,9 @@ export class ShoppingListItemMap {
 			if (this.values.has(key)) {
 				this.values.get(key)?.merge(remoteValue);
 			} else if (this.keys.contains(key)) {
-				const cloned = new ShoppingListItem(this.replicaId, remoteValue.getItemTypeValue());
-				this.values.set(key, cloned);
+				const newValue = new ShoppingListItem(this.replicaId, remoteValue.getItemTypeValue());
+				newValue.merge(remoteValue);
+				this.values.set(key, newValue);
 			}
 		}
 		return this;
