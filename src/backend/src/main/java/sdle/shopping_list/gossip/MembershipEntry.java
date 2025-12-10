@@ -1,20 +1,29 @@
 package sdle.shopping_list.gossip;
 
-import com.google.gson.Gson;
+import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
+import com.fasterxml.jackson.dataformat.smile.databind.SmileMapper;
 import sdle.shopping_list.hashring.HashRingNode;
 
 /**
  * Represents a node's membership information including its state and heartbeat.
  */
 public class MembershipEntry {
+    @JsonProperty("node")
     private HashRingNode node;
+    @JsonProperty("state")
     private MembershipState state;
+    @JsonProperty("heartbeat")
     private long heartbeat;  // Logical clock / version
+    @JsonProperty("lastUpdated")
     private long lastUpdated; // System timestamp for local tracking
+    @JsonProperty("failureCount")
     private int failureCount = 0; // Count of consecutive failures
 
-    public MembershipEntry(HashRingNode node, MembershipState state, long heartbeat) {
+    @JsonCreator
+    public MembershipEntry(@JsonProperty("node") HashRingNode node,@JsonProperty("state") MembershipState state,@JsonProperty("heartbeat") long heartbeat) {
         this.node = node;
         this.state = state;
         this.heartbeat = heartbeat;
@@ -60,11 +69,41 @@ public class MembershipEntry {
     }
 
     public String toJson() {
-        return new Gson().toJson(this);
+        try {
+            ObjectMapper mapper = new ObjectMapper();
+            return mapper.writeValueAsString(this);
+        } catch (Exception e) {
+            throw new RuntimeException("Failed to serialize membership entry", e);
+        }
     }
 
     public static MembershipEntry fromJson(String json) {
-        return new Gson().fromJson(json, MembershipEntry.class);
+        try {
+            ObjectMapper mapper = new ObjectMapper();
+            return mapper.readValue(json, MembershipEntry.class);
+        } catch (Exception e) {
+            throw new RuntimeException("Failed to deserialize membership entry", e);
+        }
+    }
+
+    // Smile binary serialization
+    public byte[] toBinaryJson() {
+        try {
+            SmileMapper smileMapper = new SmileMapper();
+            return smileMapper.writeValueAsBytes(this);
+        } catch (Exception e) {
+            throw new RuntimeException("Failed to serialize membership entry to binary", e);
+        }
+    }
+
+    // Smile binary deserialization
+    public static MembershipEntry fromBinaryJson(byte[] smileData) {
+        try {
+            SmileMapper smileMapper = new SmileMapper();
+            return smileMapper.readValue(smileData, MembershipEntry.class);
+        } catch (Exception e) {
+            throw new RuntimeException("Failed to deserialize membership entry from binary", e);
+        }
     }
 
     @Override

@@ -1,2 +1,0 @@
-- Check case when a node is detected as down and it detects all as down - Gets isolated (maybe never put seed nodes as down)
-- change get/post to just redirect to coordinator if the node isnt in the preference list (maybe assemble all versions from the other replications)

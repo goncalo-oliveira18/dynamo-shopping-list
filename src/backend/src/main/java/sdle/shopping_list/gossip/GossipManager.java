@@ -123,17 +123,26 @@ public class GossipManager {
      * response.
      */
     public GossipMessage handleIncomingGossip(GossipMessage incomingMsg, String sourceNodeId) {
-        mergeGossip(incomingMsg, sourceNodeId);
-        if (GOSSIP_VERBOSE) {
-            System.out.println("[GOSSIP] Handled incoming gossip from " + sourceNodeId);
+        try {
+            mergeGossip(incomingMsg, sourceNodeId);
+            if (GOSSIP_VERBOSE) {
+                System.out.println("[GOSSIP] Handled incoming gossip from " + sourceNodeId);
+            }
+        } catch (Exception e) {
+            // Handle or log the exception, or wrap it in a runtime exception
+            System.err.println("Error handling gossip: " + e.getMessage());
+            e.printStackTrace();
+            // Decide what to return if error occurs, maybe null or empty GossipMessage
+            return new GossipMessage(new ArrayList<>());
         }
         return new GossipMessage(new ArrayList<>(membershipTable.values()));
     }
 
+
     /**
      * Merge incoming gossip with local membership table.
      */
-    private synchronized void mergeGossip(GossipMessage incomingMsg, String sourceNodeId) {
+    private synchronized void mergeGossip(GossipMessage incomingMsg, String sourceNodeId) throws Exception {
         boolean ringChanged = false;
         Set<String> newlyAddedNodes = new HashSet<>();
         Set<String> recoveredNodes = new HashSet<>();
@@ -162,7 +171,7 @@ public class GossipManager {
                         && existing.getState() == MembershipState.SUSPECT 
                         && incoming.getState() == MembershipState.UP;
 
-                boolean isNewDownNode = (existing != null 
+                boolean isNewDownNode = (existing != null
                         && (existing.getState() == MembershipState.UP || existing.getState() == MembershipState.SUSPECT))
                         && incoming.getState() == MembershipState.DOWN;
 
@@ -206,7 +215,7 @@ public class GossipManager {
      * Handle hinted handoff restoration when nodes recover from SUSPECT to UP state.
      * This sends all stored hinted handoffs back to the recovered nodes.
      */
-    private void handleRecoveredNodes(Set<String> recoveredNodeIds) {
+    private void handleRecoveredNodes(Set<String> recoveredNodeIds) throws Exception {
         for (String nodeId : recoveredNodeIds) {
             zmqManager.restoreHintedHandoff(nodeId);
         }
@@ -228,22 +237,22 @@ public class GossipManager {
         // 3. ASYNC REBALANCE: Calculate diffs and sync
         CompletableFuture.runAsync(() -> {
             List<String> allKeys = db.listApplicationKeys();
-            
+
             for (String key : allKeys) {
                 // Get the preference lists from BOTH rings
                 List<HashRingNode> oldPrefList = oldRing.getPreferenceList(key);
                 List<HashRingNode> newPrefList = hashRing.getPreferenceList(key);
-                
+
                 if (newPrefList.isEmpty()) continue;
                 HashRingNode newCoordinator = newPrefList.get(0);
 
                 // --- RESPONSIBILITY CHECK (The "First Survivor" Rule) ---
                 // We cannot rely on the New Coordinator because they might be a newly joined node
-                // Instead, the First UP node from the OLD preference list is responsible 
+                // Instead, the First UP node from the OLD preference list is responsible
                 // for copying data to the new nodes.
 
                 boolean amIResponsible = false;
-                
+
                 // 1. If Old List is empty (Cluster startup), no one is responsible
                 if (oldPrefList.isEmpty()) {
                     continue; // No data to transfer
@@ -297,7 +306,12 @@ public class GossipManager {
                         if (GOSSIP_VERBOSE) {
                             System.out.println("[REBALANCE] Sending key " + key + " to NEW replica " + target.getNodeId());
                         }
-                        
+
+                        if (zmqManager == null) {
+                            System.err.println("[GOSSIP] ZeroMQManager not set, cannot transfer key");
+                            return;
+                        }
+
                         // Send REBALANCE_PUT
                         // Note: If this was triggered by a Node Leave, we are 'restoring' redundancy.
                         // If triggered by Node Join, we are 'offloading' or 'copying' data.
@@ -396,34 +410,42 @@ public class GossipManager {
      * Mark a node as responsive (promote SUSPECT to UP).
      */
     public synchronized void markNodeResponsive(String nodeId) {
-        if (nodeId.equals(selfNode.getNodeId())) {
-            return;
-        }
-
-        MembershipEntry entry = membershipTable.get(nodeId);
-        if (entry != null && entry.getState() != MembershipState.UP) {
-            MembershipState previousState = entry.getState();
-            updateMembershipState(entry, MembershipState.UP);
-            entry.resetFailure();
-            if (previousState != MembershipState.SUSPECT) {
-                updateHashRing(); // Only update hash ring if node wasn't in the hash ring (i.e., was DOWN)
-            }
-            persistMembership();
-
-            handleTopologyChange();
-
-            // If node was SUSPECT and is now UP, restore hinted handoffs
-            if (previousState == MembershipState.SUSPECT) {
-                Set<String> recoveredNodes = new HashSet<>();
-                recoveredNodes.add(nodeId);
-                handleRecoveredNodes(recoveredNodes);
+        try {
+            if (nodeId.equals(selfNode.getNodeId())) {
+                return;
             }
 
-            if (GOSSIP_VERBOSE) {
-                System.out.println("[GOSSIP] Node " + nodeId + " promoted to UP from " + previousState);
+            MembershipEntry entry = membershipTable.get(nodeId);
+            if (entry != null && entry.getState() != MembershipState.UP) {
+                MembershipState previousState = entry.getState();
+                updateMembershipState(entry, MembershipState.UP);
+                entry.resetFailure();
+                if (previousState != MembershipState.SUSPECT) {
+                    updateHashRing();
+                }
+                persistMembership();
+
+                handleTopologyChange();
+
+                if (previousState == MembershipState.SUSPECT) {
+                    Set<String> recoveredNodes = new HashSet<>();
+                    recoveredNodes.add(nodeId);
+                    handleRecoveredNodes(recoveredNodes);
+                }
+
+                if (GOSSIP_VERBOSE) {
+                    System.out.println("[GOSSIP] Node " + nodeId + " promoted to UP from " + previousState);
+                }
             }
+        } catch (Exception e) {
+            // Log or handle exceptions here, or throw a RuntimeException if you want to fail fast
+            System.err.println("Error marking node responsive: " + e.getMessage());
+            e.printStackTrace();
+            // You may also want to rethrow as unchecked exception if appropriate
+            // throw new RuntimeException(e);
         }
     }
+
 
     /**
      * Mark a node as unresponsive (UP -> SUSPECT -> DOWN or increment failure

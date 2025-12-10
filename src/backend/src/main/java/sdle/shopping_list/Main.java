@@ -18,9 +18,9 @@ public class Main {
         }
 
         // three seed nodes
-        HashRingNode seed1 = new HashRingNode("node1", "127.0.0.1", 8000, 150, 1);
-        HashRingNode seed2 = new HashRingNode("node2", "127.0.0.1", 8001, 150, 1);
-        HashRingNode seed3 = new HashRingNode("node3", "127.0.0.1", 8002, 150, 1);
+        HashRingNode seed1 = new HashRingNode("node1", "127.0.0.1", 8000, 5, 1);
+        HashRingNode seed2 = new HashRingNode("node2", "127.0.0.1", 8001, 5, 1);
+        HashRingNode seed3 = new HashRingNode("node3", "127.0.0.1", 8002, 5, 1);
 
         List<HashRingNode> seedNodes = Arrays.asList(seed1, seed2, seed3);
 

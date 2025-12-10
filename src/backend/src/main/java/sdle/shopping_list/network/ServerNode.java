@@ -19,6 +19,9 @@ import sdle.shopping_list.database.DatabaseManager;
 import sdle.shopping_list.gossip.GossipManager;
 import sdle.shopping_list.hashring.HashRing;
 import sdle.shopping_list.hashring.HashRingNode;
+import sdle.shopping_list.network.command.ForwardGetCommand;
+import sdle.shopping_list.network.command.ForwardPutCommand;
+
 
 public class ServerNode {
 
@@ -54,10 +57,6 @@ public class ServerNode {
 
         // Endpoint to get healthy nodes for clients to use as safe nodes
         server.createContext("/nodes/healthy", this::handleHealthyNodes);
-        
-        // Debug endpoint: returns key hash, coordinator and replication list and performs GET
-        server.createContext("/debug/getinfo", this::handleDebugGet);
-
 
         // Start the HTTP server in a background thread
         new Thread(server::start).start();
@@ -188,8 +187,9 @@ public class ServerNode {
                 System.out.println("[INFO] PUT received: key=" + key + ", value=" + json);
                 System.out.println("[INFO] Stored key locally: " + key);
 
-                String finalJson = json;
+
                 // Delegate to ZeroMQManager which handles all the replication logic
+                String finalJson = json;
                 new Thread(() -> zmqManager.replicateToPreferenceList(key, finalJson, null, null)).start();
 
                 sendResponse(exchange, "Stored key=" + key);
@@ -437,7 +437,7 @@ public class ServerNode {
         if (iAmInPreferenceList) {
             value = db.get(key);
             sourceNode = "local (" + nodeInfo.getNodeId() + ")";
-        } else {            
+        } else {
             List<HashRingNode> upNodes = gossipManager.getUpNodes();
             boolean valueFound = false;
 
@@ -452,7 +452,7 @@ public class ServerNode {
                         ForwardGetCommand cmd = new ForwardGetCommand(replica.getNodeId(), key);
                         zmqManager.submitCommand(cmd);
                         // Wait for response
-                        value = cmd.getFuture().get(2, TimeUnit.SECONDS); 
+                        value = cmd.getFuture().get(2, TimeUnit.SECONDS);
                         valueFound = true;
                         sourceNode = "remote (" + replica.getNodeId() + ")";
                         break; // Success! We got the data.
@@ -475,7 +475,7 @@ public class ServerNode {
         StringBuilder sb = new StringBuilder();
         sb.append("{\n");
         sb.append(indent).append("\"key\": \"").append(escapeJson(key)).append("\",\n");
-        
+
         // Add Source info (Useful for debugging!)
         sb.append(indent).append("\"fetched_from\": \"").append(escapeJson(sourceNode)).append("\",\n");
 
@@ -524,56 +524,4 @@ public class ServerNode {
     }
 }
 
-class HintedHandoffCommand extends Command {
 
-    private final String surrogateNodeId;
-    private final String targetNodeId;
-    private final String key;
-    private final String value;
-
-    public HintedHandoffCommand(String surrogateNodeId, String targetNodeId, String key, String value) {
-        this.surrogateNodeId = surrogateNodeId;
-        this.targetNodeId = targetNodeId;
-        this.key = key;
-        this.value = value;
-    }
-
-    @Override
-    public void execute(ZeroMQManager zmqManager) {
-        zmqManager.sendHintedHandoff(surrogateNodeId, targetNodeId, key, value);
-    }
-}
-
-class ForwardPutCommand extends Command {
-
-    private final String targetNodeId;
-    private final String key;
-    private final String value;
-
-    public ForwardPutCommand(String targetNodeId, String key, String value) {
-        this.targetNodeId = targetNodeId;
-        this.key = key;
-        this.value = value;
-    }
-
-    @Override
-    public void execute(ZeroMQManager zmqManager) {
-        zmqManager.sendForwardPut(targetNodeId, key, value, future);
-    }
-}
-
-class ForwardGetCommand extends Command {
-
-    private final String targetNodeId;
-    private final String key;
-
-    public ForwardGetCommand(String targetNodeId, String key) {
-        this.targetNodeId = targetNodeId;
-        this.key = key;
-    }
-
-    @Override
-    public void execute(ZeroMQManager zmqManager) {
-        zmqManager.sendForwardGet(targetNodeId, key, future);
-    }
-}

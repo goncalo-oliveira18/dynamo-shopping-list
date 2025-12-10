@@ -1,15 +1,24 @@
 package sdle.shopping_list.hashring;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonProperty;
+
 import java.util.Objects;
 
 public class HashRingNode {
+    @JsonProperty("nodeId")
     private String nodeId;
+    @JsonProperty("nodeAddress")
     private String nodeAddress;
+    @JsonProperty("nodePort")
     private Integer nodePort;
+    @JsonProperty("numVirtualNodes")
     private Integer numVirtualNodes;
+    @JsonProperty("weight")
     private Integer weight;
 
-    public HashRingNode(String nodeId, String nodeAddress, Integer nodePort, Integer numVirtualNodes, Integer weight) {
+    @JsonCreator
+    public HashRingNode(@JsonProperty("nodeId") String nodeId,@JsonProperty("nodeAddress") String nodeAddress,@JsonProperty("nodePort") Integer nodePort,@JsonProperty("numVirtualNodes") Integer numVirtualNodes,@JsonProperty("weight") Integer weight) {
         this.nodeId = nodeId;
         this.nodeAddress = nodeAddress;
         this.nodePort = nodePort;
