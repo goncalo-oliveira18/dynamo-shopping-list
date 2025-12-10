@@ -68,7 +68,7 @@ class ZeroMQManagerTimeoutTest {
         Map<String, Object> pendingRequests = (Map<String, Object>) pendingField.get(zmq);
 
         // Obtain the PendingRequest inner class and constructor
-        Class<?> prClass = Class.forName("sdle.shopping_list.network.ZeroMQManager$PendingRequest");
+        Class<?> prClass = Class.forName("sdle.shopping_list.network.PendingRequest");
         Constructor<?> ctor = prClass.getDeclaredConstructor(String.class, int.class, CompletableFuture.class, String.class, String.class);
         ctor.setAccessible(true);
 

@@ -54,7 +54,7 @@ class GossipManagerKeyRedistributionTest {
     }
 
     @Test
-    void testKeyRedistributionWhenNewNodeJoins() {
+    void testKeyRedistributionWhenNewNodeJoins() throws Exception {
         // Setup: Start with 3 nodes
         HashRingNode node1 = selfNode;
         HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 150, 1);
@@ -119,7 +119,7 @@ class GossipManagerKeyRedistributionTest {
     }
 
     @Test
-    void testKeyNotDeletedIfStillInPreferenceList() {
+    void testKeyNotDeletedIfStillInPreferenceList() throws Exception {
         // Setup: Create a scenario where node1 remains in preference list after new node joins
         HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 150, 1);
         
@@ -167,7 +167,7 @@ class GossipManagerKeyRedistributionTest {
     }
 
     @Test
-    void testMultipleKeysRedistributedCorrectly() {
+    void testMultipleKeysRedistributedCorrectly() throws Exception {
         // Setup: 2 nodes initially
         HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 150, 1);
         
@@ -218,7 +218,7 @@ class GossipManagerKeyRedistributionTest {
     }
 
     @Test
-    void testRedistributionOnlyForAffectedKeys() {
+    void testRedistributionOnlyForAffectedKeys() throws Exception {
         // Setup: 3 nodes
         HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 150, 1);
         HashRingNode node3 = new HashRingNode("node3", "localhost", 8082, 150, 1);
@@ -286,7 +286,7 @@ class GossipManagerKeyRedistributionTest {
     }
 
     @Test
-    void testHashRingUpdatedBeforeKeyRedistribution() {
+    void testHashRingUpdatedBeforeKeyRedistribution() throws Exception {
         // This test ensures the hash ring is updated before key redistribution logic runs
         HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 150, 1);
         
@@ -314,7 +314,7 @@ class GossipManagerKeyRedistributionTest {
     }
 
     @Test
-    void testNewNodeReceivesOnlyRelevantKeys() {
+    void testNewNodeReceivesOnlyRelevantKeys() throws Exception {
         // Setup: 2 nodes initially
         HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 150, 1);
         
@@ -366,7 +366,7 @@ class GossipManagerKeyRedistributionTest {
     }
 
     @Test
-    void testEmptyDatabaseDoesNotCauseErrors() {
+    void testEmptyDatabaseDoesNotCauseErrors() throws Exception {
         // Start with empty database
         List<HashRingNode> seedNodes = new ArrayList<>();
         gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
