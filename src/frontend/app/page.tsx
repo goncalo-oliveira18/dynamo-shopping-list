@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
-import { ShoppingList } from "@/lib/crdts/ShoppingList.js"
+import { ShoppingList } from "@/lib/crdts/ShoppingList"
 import { listListSnapshots, type StoredListRecord } from "@/lib/storage/shoppingListStore"
 
 export default function Home() {

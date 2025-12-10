@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Trash2, Plus, Minus } from "lucide-react"
 import { Checkbox } from "@/components/ui/checkbox"
-import { ShoppingListItem } from "@/lib/crdts/ShoppingListItem.js"
+import { ShoppingListItem } from "@/lib/crdts/ShoppingListItem"
 import { useShoppingList } from "@/hooks/useCRDT"
 import { useReplicaId } from "@/hooks/useReplicaId"
 

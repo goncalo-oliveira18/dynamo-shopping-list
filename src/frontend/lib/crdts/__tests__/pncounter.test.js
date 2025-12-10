@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { PNCounter } from "../PNCounter.js"
+import { PNCounter } from "../PNCounter"
 
 describe("PNCounter", () => {
     it("tracks positive and negative deltas", () => {

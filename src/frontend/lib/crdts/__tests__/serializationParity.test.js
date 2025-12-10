@@ -31,7 +31,12 @@ describe("Java/JS serialization parity", () => {
             throw new Error("Gradle snapshot generation failed")
         }
 
-        const node = spawnSync("node", ["scripts/serializeShoppingList.mjs"], {
+            const node = spawnSync("node", [
+                "--loader",
+                "ts-node/esm",
+                "--experimental-specifier-resolution=node",
+                "scripts/serializeShoppingList.mjs",
+            ], {
             cwd: frontendDir,
             stdio: "inherit",
         })

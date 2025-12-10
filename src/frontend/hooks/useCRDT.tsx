@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback, useRef } from "react"
-import { ShoppingList } from "../lib/crdts/ShoppingList.js"
+import { ShoppingList } from "../lib/crdts/ShoppingList"
 import {
   loadCoordinatorHint,
   loadListSnapshot,
@@ -118,7 +118,7 @@ async function fetchWithRouting(listId: string, path: string, init?: RequestInit
 }
 
 export function useShoppingList(listId: string, replicaId: number) {
-  const [list, setList] = useState(() => new ShoppingList(listId, replicaId))
+  const [list, setList] = useState<ShoppingList>(() => new ShoppingList(listId, replicaId))
   const listRef = useRef(list)
 
   useEffect(() => {
@@ -202,12 +202,10 @@ export function useShoppingList(listId: string, replicaId: number) {
     try {
       const remote = await pullFromServer()
       if (remote) {
-        setList(prev => {
+        setList((prev: ShoppingList) => {
           const localCopy = ShoppingList.fromSerializable(prev.toSerializable(), replicaId)
           const incoming = ShoppingList.fromSerializable(remote, replicaId)
           console.log("Pulled remote changes:", incoming)
-          console.log("i got these from", incoming.replicaId)
-          
           localCopy.merge(incoming)
           console.log("Merged remote changes into local copy")
           console.log("Local copy after merge:", localCopy)
@@ -239,7 +237,7 @@ export function useShoppingList(listId: string, replicaId: number) {
   }, [listId, syncOnce])
 
   const updateList = useCallback((fn: (draft: ShoppingList) => void) => {
-    setList(prev => {
+    setList((prev: ShoppingList) => {
       if (!listId) return prev
       const next = ShoppingList.fromSerializable(prev.toSerializable(), replicaId)
       fn(next)

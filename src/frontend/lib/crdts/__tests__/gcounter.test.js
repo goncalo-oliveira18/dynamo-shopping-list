@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { GCounter } from "../GCounter.js"
+import { GCounter } from "../GCounter"
 
 describe("GCounter", () => {
     it("sums values across replicas", () => {
