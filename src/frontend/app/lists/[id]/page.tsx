@@ -158,16 +158,32 @@ export default function ShoppingListPage() {
       <div className="mx-auto max-w-2xl">
         <Card>
           <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div>
+            <div className="space-y-1">
               <CardTitle className="text-2xl">Shopping List</CardTitle>
               <CardDescription>List ID: {listId}</CardDescription>
+              <div className="flex items-center gap-2 text-sm">
+                <span
+                  className={`rounded-full border px-3 py-1 text-xs font-semibold transition-colors ${
+                    syncEnabled
+                      ? "border-emerald-300 bg-emerald-100 text-emerald-700"
+                      : "border-amber-300 bg-amber-100 text-amber-700"
+                  }`}
+                >
+                  {syncEnabled ? "Sync On" : "Sync Off"}
+                </span>
+                <span className="text-muted-foreground">
+                  {syncEnabled ? "Sending and merging with the cluster." : "Local-only; changes stay on this device."}
+                </span>
+              </div>
             </div>
             <Button
-              variant="outline"
+              variant={syncEnabled ? "outline" : "default"}
               size="sm"
               onClick={() => setSyncEnabled((prev) => !prev)}
+              aria-pressed={syncEnabled}
+              className="transition-all"
             >
-              Sync {syncEnabled ? "On" : "Off"}
+              {syncEnabled ? "Turn Sync Off" : "Turn Sync On"}
             </Button>
           </CardHeader>
           <CardContent className="space-y-4">
