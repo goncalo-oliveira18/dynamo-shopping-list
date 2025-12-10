@@ -67,8 +67,7 @@ export class ShoppingListItemMap {
 			if (this.values.has(key)) {
 				this.values.get(key)?.merge(remoteValue);
 			} else if (this.keys.contains(key)) {
-				const serialized = remoteValue?.toSerializable?.() ?? remoteValue;
-				const cloned = ShoppingListItem.fromSerializable(serialized, this.replicaId);
+				const cloned = new ShoppingListItem(this.replicaId, remoteValue.getItemTypeValue());
 				this.values.set(key, cloned);
 			}
 		}
