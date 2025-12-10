@@ -32,7 +32,7 @@ export default function ShoppingListPage() {
     setListId(rawId)
   }, [rawId, router])
 
-  const { list, updateList } = useShoppingList(listId ?? "", replicaId)
+  const { list, updateList, syncEnabled, setSyncEnabled } = useShoppingList(listId ?? "", replicaId)
 
   const itemsMap = useMemo(() => {
     if (!list) {
@@ -157,9 +157,18 @@ export default function ShoppingListPage() {
     <main className="min-h-screen bg-background p-4 md:p-8">
       <div className="mx-auto max-w-2xl">
         <Card>
-          <CardHeader>
-            <CardTitle className="text-2xl">Shopping List</CardTitle>
-            <CardDescription>List ID: {listId}</CardDescription>
+          <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <CardTitle className="text-2xl">Shopping List</CardTitle>
+              <CardDescription>List ID: {listId}</CardDescription>
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setSyncEnabled((prev) => !prev)}
+            >
+              Sync {syncEnabled ? "On" : "Off"}
+            </Button>
           </CardHeader>
           <CardContent className="space-y-4">
             <form onSubmit={handleAddItem} className="flex gap-2">

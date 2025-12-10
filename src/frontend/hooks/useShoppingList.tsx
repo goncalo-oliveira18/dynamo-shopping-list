@@ -135,6 +135,7 @@ async function fetchWithRouting(listId: string, path: string, init?: RequestInit
 
 export function useShoppingList(listId: string, replicaId: number) {
   const [list, setList] = useState(() => new ShoppingList(listId, replicaId))
+  const [syncEnabled, setSyncEnabled] = useState(true)
   const listRef = useRef(list)
 
   // keep ref in sync
@@ -158,7 +159,7 @@ export function useShoppingList(listId: string, replicaId: number) {
   }, [listId])
 
   const pushToServer = useCallback(async (snapshot: ShoppingList) => {
-    if (!listId) return
+    if (!listId || !syncEnabled) return
     try {
       await fetchWithRouting(listId,
         `/put?key=${encodeURIComponent(listId)}`,
@@ -171,10 +172,10 @@ export function useShoppingList(listId: string, replicaId: number) {
     } catch (err) {
       console.warn("PUT failed", err)
     }
-  }, [listId])
+  }, [listId, syncEnabled])
 
   const pullFromServer = useCallback(async () => {
-    if (!listId) return null
+    if (!listId || !syncEnabled) return null
     try {
       const res = await fetchWithRouting(listId,
         `/get?key=${encodeURIComponent(listId)}`,
@@ -186,7 +187,7 @@ export function useShoppingList(listId: string, replicaId: number) {
       console.warn("GET failed", err)
       return null
     }
-  }, [listId])
+  }, [listId, syncEnabled])
 
   // initial hydration
   useEffect(() => {
@@ -205,7 +206,9 @@ export function useShoppingList(listId: string, replicaId: number) {
           const fresh = new ShoppingList(listId, replicaId)
           await persistSnapshot(fresh)
           if (!cancelled) setList(fresh)
-          void pushToServer(fresh)
+          if (syncEnabled) {
+            void pushToServer(fresh)
+          }
         }
       } catch (err) {
         console.error("Failed to hydrate list", err)
@@ -214,11 +217,11 @@ export function useShoppingList(listId: string, replicaId: number) {
 
     void hydrate()
     return () => { cancelled = true }
-  }, [listId, replicaId, persistSnapshot, pushToServer])
+  }, [listId, replicaId, persistSnapshot, pushToServer, syncEnabled])
 
   // periodic sync
   const syncOnce = useCallback(async () => {
-    if (!listId) return
+    if (!listId || !syncEnabled) return
 
     const current = listRef.current
     if (current) {
@@ -240,10 +243,10 @@ export function useShoppingList(listId: string, replicaId: number) {
     } catch (err) {
       console.error("Failed to pull list", err)
     }
-  }, [listId, replicaId, persistSnapshot, pushToServer, pullFromServer])
+  }, [listId, replicaId, persistSnapshot, pushToServer, pullFromServer, syncEnabled])
 
   useEffect(() => {
-    if (!listId) return
+    if (!listId || !syncEnabled) return
     let cancelled = false
 
     void syncOnce()
@@ -262,7 +265,7 @@ export function useShoppingList(listId: string, replicaId: number) {
       clearInterval(syncInterval)
       clearInterval(safeInterval)
     }
-  }, [listId, syncOnce])
+  }, [listId, syncOnce, syncEnabled])
 
   // local-only update
   const updateList = useCallback((fn: (draft: ShoppingList) => void) => {
@@ -275,5 +278,5 @@ export function useShoppingList(listId: string, replicaId: number) {
     })
   }, [listId, replicaId, persistSnapshot])
 
-  return { list, updateList }
+  return { list, updateList, syncEnabled, setSyncEnabled }
 }
