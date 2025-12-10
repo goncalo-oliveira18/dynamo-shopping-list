@@ -4,66 +4,22 @@ import { useRouter } from "next/navigation"
 import { useCallback, useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Input } from "@/components/ui/input"
-import { ShoppingList } from "@/lib/crdts/ShoppingList"
 import { listListSnapshots, type StoredListRecord } from "@/lib/storage/shoppingListStore"
 
 export default function Home() {
   const router = useRouter()
-  const backendBase = (process.env.NEXT_PUBLIC_CRDT_SERVER ?? "http://localhost:8001").trim()
   const [isCreating, setIsCreating] = useState(false)
-  const [error, setError] = useState("")
   const [storedLists, setStoredLists] = useState<StoredListRecord[]>([])
   const [listsError, setListsError] = useState("")
   const [isLoadingLists, setIsLoadingLists] = useState(true)
-  const [joinId, setJoinId] = useState("")
-  const [joinError, setJoinError] = useState("")
-  const [isJoining, setIsJoining] = useState(false)
 
   const handleCreateList = async () => {
     if (isCreating) return
-    setError("")
     setIsCreating(true)
     const newId = crypto.randomUUID()
-    const list = new ShoppingList(newId, 0)
-    try {
-      const response = await fetch(`${backendBase}/put?key=${encodeURIComponent(newId)}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(list.toSerializable()),
-      })
-      if (!response.ok) {
-        throw new Error(`Failed to create list (${response.status})`)
-      }
-      router.push(`/lists/${newId}`)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to create list")
-      setIsCreating(false)
-    }
+    router.push(`/lists/${newId}`)
   }
 
-  const handleJoinList = async (event?: React.FormEvent<HTMLFormElement>) => {
-    event?.preventDefault()
-    if (isJoining) return
-    const trimmed = joinId.trim()
-    if (!trimmed) {
-      setJoinError("Enter a list ID to join")
-      return
-    }
-    setJoinError("")
-    setIsJoining(true)
-    try {
-      const res = await fetch(`${backendBase}/get?key=${encodeURIComponent(trimmed)}`, { cache: "no-store" })
-      if (!res.ok) {
-        throw new Error(res.status === 404 ? "List not found" : "Unable to verify list")
-      }
-      router.push(`/lists/${trimmed}`)
-    } catch (err) {
-      setJoinError(err instanceof Error ? err.message : "Unable to join list")
-    } finally {
-      setIsJoining(false)
-    }
-  }
 
   const refreshStoredLists = useCallback(async () => {
     setIsLoadingLists(true)
@@ -110,24 +66,7 @@ export default function Home() {
             <Button onClick={handleCreateList} className="w-full" disabled={isCreating}>
               {isCreating ? "Creating..." : "Create new list"}
             </Button>
-            {error && <p className="text-sm text-destructive text-center">{error}</p>}
-            <div className="space-y-2 border-t pt-4">
-              <p className="text-sm font-medium">Join an existing list</p>
-              <form onSubmit={handleJoinList} className="space-y-2">
-                <div className="flex flex-col gap-2 sm:flex-row">
-                  <Input
-                    value={joinId}
-                    onChange={event => setJoinId(event.target.value)}
-                    placeholder="Enter list ID"
-                    className="sm:flex-1"
-                  />
-                  <Button type="submit" className="sm:w-32" disabled={isJoining}>
-                    {isJoining ? "Joining..." : "Join"}
-                  </Button>
-                </div>
-                {joinError && <p className="text-sm text-destructive">{joinError}</p>}
-              </form>
-            </div>
+          
           </CardContent>
         </Card>
         <Card>

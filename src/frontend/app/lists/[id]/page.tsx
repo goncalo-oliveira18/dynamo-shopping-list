@@ -8,7 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Trash2, Plus, Minus } from "lucide-react"
 import { Checkbox } from "@/components/ui/checkbox"
 import { ShoppingListItem } from "@/lib/crdts/ShoppingListItem"
-import { useShoppingList } from "@/hooks/useCRDT"
+import { useShoppingList } from "@/hooks/useShoppingList"
 import { useReplicaId } from "@/hooks/useReplicaId"
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
