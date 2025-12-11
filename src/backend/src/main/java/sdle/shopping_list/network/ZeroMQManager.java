@@ -565,7 +565,6 @@ public class ZeroMQManager {
                     .anyMatch(n -> n.getNodeId().equals(replica.getNodeId()));
 
             if (isUp) {
-
                 CompletableFuture<String> future = sendPutReplica(replica.getNodeId(), key, jsonValue);
                 futures.add(future);
             } else {
