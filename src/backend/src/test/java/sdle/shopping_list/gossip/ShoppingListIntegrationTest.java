@@ -85,6 +85,15 @@ class ShoppingListIntegrationTest {
                 System.out.println("  -> [MockNetwork] Transfer " + key + " to " + targetNodeId);
             }
         }
+        
+        @Override
+        public void restoreHintedHandoff(String targetNodeId) {
+            // Do nothing in mock
+        }
+        @Override
+        public void sendShutdownGossip() {
+            // Do nothing in mock
+        }
     }
 
     @BeforeEach

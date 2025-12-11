@@ -42,6 +42,12 @@ class GossipHintedHandoffTest {
         selfNode = new HashRingNode("node1", "localhost", 8080, 150, 1);
         List<HashRingNode> initialNodes = new ArrayList<>(List.of(selfNode));
         hashRing.updateNodes(initialNodes);
+
+        List<HashRingNode> seedNodes = new ArrayList<>();
+        gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
+        
+        mockZmqManager = new MockZeroMQManager();
+        gossipManager.setZmqManager(mockZmqManager);
     }
 
     @AfterEach
@@ -55,7 +61,7 @@ class GossipHintedHandoffTest {
     }
 
     @Test
-    void testHintedHandoffRestoredWhenNodeRecoveryFromSuspect() {
+    void testHintedHandoffRestoredWhenNodeRecoveryFromSuspect() throws Exception {
         // Setup: node1 (self), node2 (seed, UP)
         HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 150, 1);
         List<HashRingNode> seedNodes = List.of(node2);
@@ -90,7 +96,7 @@ class GossipHintedHandoffTest {
     }
 
     @Test
-    void testHintedHandoffNotRestoredWhenNodeStaysUp() {
+    void testHintedHandoffNotRestoredWhenNodeStaysUp() throws Exception {
         // Setup
         HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 150, 1);
         List<HashRingNode> seedNodes = List.of(node2);
@@ -110,7 +116,7 @@ class GossipHintedHandoffTest {
     }
 
     @Test
-    void testHintedHandoffRestoredWhenMarkingNodeResponsive() {
+    void testHintedHandoffRestoredWhenMarkingNodeResponsive() throws Exception {
         // Setup
         List<HashRingNode> seedNodes = new ArrayList<>();
         gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
@@ -135,7 +141,7 @@ class GossipHintedHandoffTest {
     }
 
     @Test
-    void testHintedHandoffNotRestoredWhenNodeGoesDown() {
+    void testHintedHandoffNotRestoredWhenNodeGoesDown() throws Exception {
         // Setup
         List<HashRingNode> seedNodes = new ArrayList<>();
         gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
@@ -159,7 +165,7 @@ class GossipHintedHandoffTest {
     }
 
     @Test
-    void testMultipleNodesRecoverSimultaneously() {
+    void testMultipleNodesRecoverSimultaneously() throws Exception {
         // Setup
         List<HashRingNode> seedNodes = new ArrayList<>();
         gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
@@ -194,7 +200,7 @@ class GossipHintedHandoffTest {
     }
 
     @Test
-    void testSuspectNodesStayInHashRing() {
+    void testSuspectNodesStayInHashRing() throws Exception {
         // Setup
         List<HashRingNode> seedNodes = new ArrayList<>();
         gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
@@ -226,7 +232,7 @@ class GossipHintedHandoffTest {
     }
 
     @Test
-    void testLoadedFromDbNodesNotInHashRing() {
+    void testLoadedFromDbNodesNotInHashRing() throws Exception {
         // Pre-populate database
         HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 150, 1);
         MembershipEntry entry2 = new MembershipEntry(node2, MembershipState.UP, 5);
@@ -265,6 +271,10 @@ class GossipHintedHandoffTest {
             restoreHintedHandoffCalled = true;
             lastRestoredNodeId = targetNodeId;
             restoredNodeIds.add(targetNodeId);
+        }
+        @Override
+        public void sendShutdownGossip() {
+            // Do nothing
         }
     }
 }

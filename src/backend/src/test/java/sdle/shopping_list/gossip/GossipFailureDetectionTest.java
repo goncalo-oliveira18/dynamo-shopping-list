@@ -65,7 +65,8 @@ class GossipFailureDetectionTest {
     void suspectRespondsThenRecovers() throws Exception {
         gossipManager = new GossipManager(selfNode, db, hashRing, new ArrayList<>());
         // Set a mock ZMQ manager to avoid NPE
-        gossipManager.setZmqManager(new MockZeroMQManager());
+        MockZeroMQManager mockZmq = new MockZeroMQManager();
+        gossipManager.setZmqManager(mockZmq);
 
         HashRingNode nodeB = new HashRingNode("nodeB", "localhost", 8082, 3, 1);
         gossipManager.addToMembershipTable("nodeB", new MembershipEntry(nodeB, MembershipState.SUSPECT, 0));
@@ -95,6 +96,10 @@ class GossipFailureDetectionTest {
         @Override
         public void restoreHintedHandoff(String targetNodeId) {
             // Do nothing - just a mock
+        }
+        @Override
+        public void sendShutdownGossip() {
+            // Do nothing
         }
     }
 }
