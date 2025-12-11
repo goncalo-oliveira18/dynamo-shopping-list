@@ -15,18 +15,11 @@
 ./gradlew run --args="node4 8004"
 ```
 
-```
-curl -X PUT "http://127.0.0.1:8000/put?key=apple" -d '{"price": 1.99, "stock": 100}' -H "Content-Type: application/json"
-```
 ## Example
 ```
-curl -X PUT "http://127.0.0.1:8000/put?key=test" -d '{"value":"world"}' -H "Content-Type: application/json"
-curl "http://127.0.0.1:8000/get?key=test"
+curl -X PUT "http://127.0.0.1:8000/put?key=apple" -d '{"price": 1.99, "stock": 100}' -H "Content-Type: application/json"
+curl "http://127.0.0.1:8000/get?key=apple"
 ```
-
-Here is the updated README section including the **failure-based transition logic** in a clean, consistent way, without changing your LEAVING behavior.
-
----
 
 ## Node startup and gossip behavior
 
@@ -47,6 +40,32 @@ When receiving a client request, the node only routes to **up nodes**, skipping 
 During graceful shutdown, the node identifies which peers will take over its key ranges, transfers or replicates the relevant data to them and removes itself from the in-memory HashRing. The node also gossips its leaving status to the peers receiving the keys, allowing them to update their membership view accordingly.
 
 ---
+
+## Build and Run with Fat Jar
+
+**Note:** Use this method to test **Graceful Shutdown**. Running via `./gradlew run` may not propagate the termination signal (Ctrl+C) correctly, preventing the node from executing its leaving logic.
+
+### 1. Compile and Build
+First, clean and build the project to generate the standalone jar file:
+```bash
+./gradlew clean jar
+```
+
+### 2. Run Nodes
+
+Once built, you can run the nodes using the generated jar located in `build/libs/`.
+
+```bash
+java -jar build/libs/backend-1.0-SNAPSHOT.jar node1 8000
+java -jar build/libs/backend-1.0-SNAPSHOT.jar node2 8001
+java -jar build/libs/backend-1.0-SNAPSHOT.jar node3 8002
+```
+#### To Test Graceful Shutdown
+
+1.  Start a node (e.g., node1) using the command above.
+2.  Press **Ctrl+C** in its terminal.
+3.  The node should catch the signal, redistribute its keys, gossip its "leaving" status, and then exit.
+
 
 SDLE Second Assignment of group T<m><n>G<p><q>.
 
