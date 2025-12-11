@@ -7,8 +7,8 @@ import { Input } from "@/components/ui/input"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Trash2, Plus, Minus } from "lucide-react"
 import { Checkbox } from "@/components/ui/checkbox"
-import { ShoppingListItem } from "@/lib/crdts/ShoppingListItem.js"
-import { useShoppingList } from "@/hooks/useCRDT"
+import { ShoppingListItem } from "@/lib/crdts/ShoppingListItem"
+import { useShoppingList } from "@/hooks/useShoppingList"
 import { useReplicaId } from "@/hooks/useReplicaId"
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
@@ -21,7 +21,6 @@ export default function ShoppingListPage() {
   const [targetQuantity, setTargetQuantity] = useState("1")
   const [formError, setFormError] = useState("")
   const replicaId = useReplicaId()
-  console.log("Replica ID:", replicaId)
 
   const rawId = typeof params?.id === "string" ? params.id : Array.isArray(params?.id) ? params?.id[0] : undefined
 
@@ -33,7 +32,7 @@ export default function ShoppingListPage() {
     setListId(rawId)
   }, [rawId, router])
 
-  const { list, updateList } = useShoppingList(listId ?? "", replicaId)
+  const { list, updateList, syncEnabled, setSyncEnabled } = useShoppingList(listId ?? "", replicaId)
 
   const itemsMap = useMemo(() => {
     if (!list) {
@@ -158,9 +157,34 @@ export default function ShoppingListPage() {
     <main className="min-h-screen bg-background p-4 md:p-8">
       <div className="mx-auto max-w-2xl">
         <Card>
-          <CardHeader>
-            <CardTitle className="text-2xl">Shopping List</CardTitle>
-            <CardDescription>List ID: {listId}</CardDescription>
+          <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="space-y-1">
+              <CardTitle className="text-2xl">Shopping List</CardTitle>
+              <CardDescription>List ID: {listId}</CardDescription>
+              <div className="flex items-center gap-2 text-sm">
+                <span
+                  className={`rounded-full border px-3 py-1 text-xs font-semibold transition-colors ${
+                    syncEnabled
+                      ? "border-emerald-300 bg-emerald-100 text-emerald-700"
+                      : "border-amber-300 bg-amber-100 text-amber-700"
+                  }`}
+                >
+                  {syncEnabled ? "Sync On" : "Sync Off"}
+                </span>
+                <span className="text-muted-foreground">
+                  {syncEnabled ? "Sending and merging with the cluster." : "Local-only; changes stay on this device."}
+                </span>
+              </div>
+            </div>
+            <Button
+              variant={syncEnabled ? "outline" : "default"}
+              size="sm"
+              onClick={() => setSyncEnabled((prev) => !prev)}
+              aria-pressed={syncEnabled}
+              className="transition-all"
+            >
+              {syncEnabled ? "Turn Sync Off" : "Turn Sync On"}
+            </Button>
           </CardHeader>
           <CardContent className="space-y-4">
             <form onSubmit={handleAddItem} className="flex gap-2">

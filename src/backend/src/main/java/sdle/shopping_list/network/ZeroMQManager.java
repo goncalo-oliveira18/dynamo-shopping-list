@@ -166,21 +166,23 @@ public class ZeroMQManager {
     }
 
     private void handleGossip(String senderId, ZMsg msg) throws Exception {
-        // Expect: [json, requestId]
+        // Expect: [binaryJson, requestId]
         ZFrame binaryJson = msg.pop();
         String requestId = null;
         try {
             requestId = msg.popString();
         } catch (Exception e) {
             // ignore if missing
-            // ahhhh should be missing? is that an option ?
+            // [DOUBT-Jose] is there a scenario where this is actually null
+            System.out.println("[ZMQ] Gossip requestId missing from " + senderId);
         }
-
 
         GossipMessage incomingMsg = GossipMessage.fromBinaryJson(binaryJson.getData());
 
+        // Give info to the gossip manager so that he can update membership table
         gossipManager.handleIncomingGossip(incomingMsg, senderId);
 
+        // Send response gossip message  (excluding LOADED_FROM_DB entries)
         GossipMessage response = new GossipMessage(new ArrayList<>(gossipManager.getMembershipTable().values().stream()
                 .filter(entry -> entry.getState() != MembershipState.LOADED_FROM_DB)
                 .toList()));
@@ -223,7 +225,7 @@ public class ZeroMQManager {
         // Expect : [key, binaryJson, requestId]
         String key = msg.popString();
         ZFrame valueFrame = msg.pop();
-        // Extract requestId (the sendeer sends the request as [key, value, requestId])
+        // Extract requestId (the sender sends the request as [key, value, requestId])
         String requestId = msg.popString();
 
         ShoppingList clientList = ShoppingList.fromBinaryJson(valueFrame.getData());

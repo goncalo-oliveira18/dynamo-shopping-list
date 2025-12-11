@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { LWWRegister } from "../LWWRegister.js"
+import { LWWRegister } from "../LWWRegister"
 
 describe("LWWRegister", () => {
     it("keeps the newest write", async () => {

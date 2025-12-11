@@ -1,3 +1,6 @@
+//Responsible for generating and persisting a unique replica ID for the client.
+//This is then used by the crdts to identify operations from this client.
+//As this is Just 
 import { useRef } from "react"
 
 const INT_MAX = 0x7fffffff
