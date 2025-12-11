@@ -1,6 +1,7 @@
 package sdle.shopping_list.network;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -683,16 +684,32 @@ public class ZeroMQManager {
         }
     }
 
-    private void handleForwardGetResponse(String senderId, ZMsg msg) {
+    private void handleForwardGetResponse(String senderId, ZMsg msg) throws Exception {
         String requestId = msg.popString();
-        String value = msg.popString();
+
+        // HandleForwardGet returns serialized data or NOT_FOUND string
+        ZFrame responseFrame = msg.pop();
+
+        String value;
+
+        if (responseFrame.hasData() && "NOT_FOUND".equals(new String(responseFrame.getData(), StandardCharsets.UTF_8))) {
+            value = "NOT_FOUND"; // Handle the specific NOT_FOUND string flag
+        } else if (responseFrame.hasData()) {
+            // Convert the serialized CRDT/JSON data back to a usable JSON string
+            ShoppingList resultingList = ShoppingList.fromBinaryJson(responseFrame.getData());
+            value = resultingList.toJson();
+        } else {
+            value = null;
+        }
 
         PendingRequest req = pendingRequests.get(requestId);
         if (req != null) {
             if ("NOT_FOUND".equals(value)) {
                 req.future.completeExceptionally(new IOException("Key not found"));
+            } else if (value != null) {
+                req.future.complete(value); // Complete with the clean JSON string
             } else {
-                req.future.complete(value);
+                req.future.completeExceptionally(new IOException("Empty response"));
             }
             pendingRequests.remove(requestId);
         }
