@@ -38,6 +38,7 @@ public class ServerNode {
         this.gossipManager = new GossipManager(nodeInfo, db, clusterRing, seedNodes);
         this.zmqManager = new ZeroMQManager(nodeInfo, db, clusterRing, gossipManager);
         this.gossipManager.setZmqManager(zmqManager);
+        this.gossipManager.performStartupMaintenance(seedNodes);
     }
 
     /**
@@ -54,6 +55,8 @@ public class ServerNode {
 
         // GET endpoint retrieves shopping list CRDTs for clients
         server.createContext("/get", this::handleGet);
+
+        server.createContext("/debug/get", this::handleDebugGet);
 
         // Endpoint to get healthy nodes for clients to use as safe nodes
         server.createContext("/nodes/healthy", this::handleHealthyNodes);
@@ -343,19 +346,21 @@ public class ServerNode {
 
     /**
      * Graceful shutdown
-     */
+    */
     public void shutdown() {
         System.out.println("[INFO] Shutting down node " + nodeInfo.getNodeId());
+        
+        // Stop accepting new logic
+        gossipManager.shutdown(); 
+        
+        // Dump held handoffs to neighbors
+        zmqManager.migrateStoredHandoffs();
 
-        // Update state to DOWN and fire the goodbye message
-        gossipManager.shutdown();
+        // Say Goodbye
+        zmqManager.sendShutdownGossip();
 
-        // Give the ZeroMQ reactor a moment to process the outgoing message
-        try {
-            Thread.sleep(500);
-        } catch (InterruptedException ignored) {}
-
-        // Now kill the network and DB
+        // Cleanup
+        try { Thread.sleep(500); } catch (Exception e) {}
         zmqManager.shutdown();
         db.close();
     }

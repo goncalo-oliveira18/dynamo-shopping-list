@@ -380,6 +380,41 @@ public class ZeroMQManager {
         return future;
     }
 
+    /**
+     * Part of the Graceful Shutdown procedure
+     * Dump all stored Hinted Handoffs to my direct successor in the ring.
+     * They are inheriting my range, so they inherit my "surrogate" duties.
+     */
+    public void migrateStoredHandoffs() {
+        // Find the successor
+        HashRingNode successor = hashRing.getNextHashRingNode(selfNode);
+        if (successor == null || successor.getNodeId().equals(selfNode.getNodeId())) {
+            return;
+        }
+        // Get every hinted handoff stored locally
+        Map<String, Map<String, String>> allHandoffs = db.getAllHintedHandoffs();
+
+        for (Map.Entry<String, Map<String, String>> targetEntry : allHandoffs.entrySet()) {
+            String targetId = targetEntry.getKey();
+            Map<String, String> items = targetEntry.getValue();
+
+            for (Map.Entry<String, String> item : items.entrySet()) {
+                String key = item.getKey();
+                String jsonVal = item.getValue();
+
+                try {
+                    ShoppingList sl = ShoppingList.fromJson(jsonVal);
+                System.out.println("[SHUTDOWN] Migrating handoff key=" + key + " for target " + targetId + " to successor " + successor.getNodeId());
+                    // Fire-and-Forget
+                    sendMessage(successor.getNodeId(), "HINTED_HANDOFF", 
+                        targetId, key, sl.toBinaryJson(), "NO_ACK_NEEDED");
+                } catch (Exception e) {
+                    System.err.println("[SHUTDOWN] Failed to migrate handoff: " + e.getMessage());
+                }
+            }
+        }
+    }
+
     public void sendRebalancePut(String nodeId, String key, String jsonValue) {
         pendingRebalanceAcks.computeIfAbsent(key, k -> ConcurrentHashMap.newKeySet()).add(nodeId);
         try{

@@ -33,7 +33,7 @@ public class GossipManager {
     private ZeroMQManager zmqManager; // Add this field
 
     private static final int GOSSIP_FANOUT = 3; // Number of nodes to gossip with each round
-    private static final boolean GOSSIP_VERBOSE = false; // Enable verbose logging
+    private static final boolean GOSSIP_VERBOSE = true; // Enable verbose logging
 
     public GossipManager(HashRingNode selfNode, DatabaseManager db, HashRing hashRing, List<HashRingNode> seedNodes) {
         this.selfNode = selfNode;
@@ -119,6 +119,33 @@ public class GossipManager {
     }
 
     /**
+     * Called after ZMQ Manager is set to perform initial maintenance:
+     * Restore any hinted handoffs for nodes we know are UP (seed nodes)
+     * For the other nodes (LOADED_FROM_DB), we wait for them to gossip with us first.
+     */
+    public void performStartupMaintenance(List<HashRingNode> seedNodes) {
+        if (zmqManager == null) return;
+
+        Set<String> upNodes = seedNodes.stream()
+            .map(e -> e.getNodeId())
+            .collect(Collectors.toSet());
+
+        // Don't try to restore to self
+        upNodes.remove(selfNode.getNodeId());
+
+        if (!upNodes.isEmpty()) {
+            if (GOSSIP_VERBOSE) {
+                System.out.println("[GOSSIP] Performing startup handoff check for: " + upNodes);
+            }
+            try {
+                handleRecoveredNodes(upNodes);
+            } catch (Exception e) {
+                System.err.println("[GOSSIP] Error during startup handoff restoration: " + e.getMessage());
+            }
+        }
+    }
+
+    /**
      * Handle incoming gossip from a peer. Returns our membership table as
      * response.
      */
@@ -165,11 +192,14 @@ public class GossipManager {
                 boolean isNewUpNode = (existing == null || existing.getState() == MembershipState.DOWN || existing.getState() == MembershipState.LOADED_FROM_DB)
                         && incoming.getState() == MembershipState.UP;
 
-                // isRecoveredNode: flag that indicates a node was SUSPECT and is now UP
-                // This triggers hinted handoff restoration
+                // isRecoveredNode: flag that triggers hinted handoff restoration check
+                // Used when a node transitions from SUSPECT
+                // or LOADED_FROM_DB to UP (to handle when a node comes back online after failure and had hinted handoffs stored)
                 boolean isRecoveredNode = existing != null 
-                        && existing.getState() == MembershipState.SUSPECT 
-                        && incoming.getState() == MembershipState.UP;
+                        && ((existing.getState() == MembershipState.SUSPECT 
+                        && incoming.getState() == MembershipState.UP)
+                        || (existing.getState() == MembershipState.LOADED_FROM_DB 
+                        && incoming.getState() == MembershipState.UP));
 
                 boolean isNewDownNode = (existing != null
                         && (existing.getState() == MembershipState.UP || existing.getState() == MembershipState.SUSPECT))
