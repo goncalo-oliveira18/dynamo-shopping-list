@@ -158,7 +158,7 @@ public class GossipManager {
 
             MembershipEntry existing = membershipTable.get(nodeId);
 
-            if (existing == null || incoming.isNewerThan(existing)) {
+            if (existing == null || incoming.isNewerThan(existing) || incoming.getState() == MembershipState.LEAVING) {
 
                 // isNewUpNode: flag that indicates the need to rebalance keys
                 // whether because a node didn't exist or was DOWN, and now will be UP
@@ -178,13 +178,19 @@ public class GossipManager {
                 // ringChanged: flag to trigger hash ring update and persistence
                 // necessary if isNewUpNode or node going DOWN
                 if (!ringChanged) {
-                    ringChanged = isNewUpNode || isNewDownNode;
+                    ringChanged = isNewUpNode || isNewDownNode || incoming.getState() == MembershipState.LEAVING;
                 }
 
                 if (nodeId.equals(selfNode.getNodeId()) || nodeId.equals(sourceNodeId)) {
                     // Make sure we never demote ourselves
-                    // And source node is UP (it just gossiped with us)
-                    updateMembershipState(incoming, MembershipState.UP);
+                    // And source node is UP if (it just gossiped with us), if not LEAVING
+                    if(incoming.getState() != MembershipState.LEAVING) {
+                        updateMembershipState(incoming, MembershipState.UP);
+                    }
+                    // If the node that contacted us is LEAVING, mark it as DOWN
+                    // We need the difference between LEAVING and DOWN when merging gossip
+                    //  to avoid marking the node that contacted us as UP
+                    else updateMembershipState(incoming, MembershipState.DOWN);
                 }
                 membershipTable.put(nodeId, incoming);
 
@@ -360,24 +366,29 @@ public class GossipManager {
     }
 
     /**
-     * Graceful shutdown: mark self as LEAVING, gossip to peers, transfer data.
+     * Graceful shutdown: mark self as DOWN, gossip to peers immediately.
      */
     public void shutdown() {
         if (GOSSIP_VERBOSE) {
             System.out.println("[GOSSIP] Starting graceful shutdown...");
         }
 
-        // Mark self as LEAVING
+        // 1. Mark self as DOWN
         MembershipEntry selfEntry = membershipTable.get(selfNode.getNodeId());
         if (selfEntry != null) {
+            // Increment heartbeat to ensure this "LEAVING" message overrides any recent "UP" messages
             updateMembershipState(selfEntry, MembershipState.LEAVING);
         }
 
-        // Note: LEAVING state gossip is handled by ZeroMQ manager's periodic gossip
+        // Force an immediate broadcast of this new state
+        if (zmqManager != null) {
+            zmqManager.sendShutdownGossip();
+        }
+
         // Shut down scheduler
         scheduler.shutdown();
         try {
-            scheduler.awaitTermination(5, TimeUnit.SECONDS);
+            scheduler.awaitTermination(1, TimeUnit.SECONDS); // Reduced timeout
         } catch (InterruptedException e) {
             scheduler.shutdownNow();
         }
@@ -468,7 +479,7 @@ public class GossipManager {
             if (GOSSIP_VERBOSE) {
                 System.out.println("[GOSSIP] Marked node as SUSPECT: " + nodeId);
             }
-        } else if (entry.getState() == MembershipState.SUSPECT && entry.getFailureCount() >= 3) {
+        } else if (entry.getState() == MembershipState.SUSPECT && entry.getFailureCount() >= 100) {
             updateMembershipState(entry, MembershipState.DOWN);
             if (GOSSIP_VERBOSE) {
                 System.out.println("[GOSSIP] Marked node as DOWN: " + nodeId);

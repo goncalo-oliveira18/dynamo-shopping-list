@@ -346,8 +346,17 @@ public class ServerNode {
      */
     public void shutdown() {
         System.out.println("[INFO] Shutting down node " + nodeInfo.getNodeId());
-        zmqManager.shutdown();
+
+        // Update state to DOWN and fire the goodbye message
         gossipManager.shutdown();
+
+        // Give the ZeroMQ reactor a moment to process the outgoing message
+        try {
+            Thread.sleep(500);
+        } catch (InterruptedException ignored) {}
+
+        // Now kill the network and DB
+        zmqManager.shutdown();
         db.close();
     }
 

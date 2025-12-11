@@ -13,7 +13,11 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
-import org.zeromq.*;
+import org.zeromq.SocketType;
+import org.zeromq.ZContext;
+import org.zeromq.ZFrame;
+import org.zeromq.ZMQ;
+import org.zeromq.ZMsg;
 
 import sdle.shopping_list.CRDT.ShoppingList;
 import sdle.shopping_list.database.DatabaseManager;
@@ -84,12 +88,18 @@ public class ZeroMQManager {
 
                     // Handle incoming messages
                     if (poller.pollin(0)) {
-                        try {
-                            handleIncomingMessage();
-                        } catch (Exception e) {
-                            System.err.println("[ZMQ] Error handling incoming message: " + e.getMessage());
-                            e.printStackTrace();
-                            // continue loop to stay alive
+                        if(running){
+                            try {
+                                handleIncomingMessage();
+                            } catch (Exception e) {
+                                System.err.println("[ZMQ] Error handling incoming message: " + e.getMessage());
+                                e.printStackTrace();
+                                // continue loop to stay alive
+                            }
+                        } else{
+                            // We are shutting down. Drain the socket but ignore content
+                            // to prevent ZMQ buffer buildup until we close.
+                            ZMsg.recvMsg(router).destroy();
                         }
                     }
 
@@ -102,22 +112,24 @@ public class ZeroMQManager {
                     }
 
                     // Check for request timeouts
-                    try {
-                        checkTimeouts();
-                    } catch (Exception e) {
-                        System.err.println("[ZMQ] Error checking timeouts: " + e.getMessage());
-                        e.printStackTrace();
-                    }
-
-                    // Perform gossip round if interval elapsed
-                    if (System.currentTimeMillis() - lastGossipTime >= GOSSIP_INTERVAL_MS) {
+                    if(running){
                         try {
-                            performGossipRound();
+                            checkTimeouts();
                         } catch (Exception e) {
-                            System.err.println("[ZMQ] Error performing gossip round: " + e.getMessage());
+                            System.err.println("[ZMQ] Error checking timeouts: " + e.getMessage());
                             e.printStackTrace();
                         }
-                        lastGossipTime = System.currentTimeMillis();
+
+                        // Perform gossip round if interval elapsed
+                        if (System.currentTimeMillis() - lastGossipTime >= GOSSIP_INTERVAL_MS) {
+                            try {
+                                performGossipRound();
+                            } catch (Exception e) {
+                                System.err.println("[ZMQ] Error performing gossip round: " + e.getMessage());
+                                e.printStackTrace();
+                            }
+                            lastGossipTime = System.currentTimeMillis();
+                        }
                     }
                 } catch (RuntimeException e) {
                     System.err.println("[ZMQ] Reactor loop runtime error: " + e.getMessage());
@@ -454,6 +466,26 @@ public class ZeroMQManager {
             }
             return false;
         });
+    }
+
+    /**
+     * Queues a command to broadcast the current membership state (which is now DOWN)
+     * to random peers immediately.
+     */
+    public void sendShutdownGossip() {
+        running = false;
+        List<MembershipEntry> targets = gossipManager.selectGossipTargets();
+
+        // Construct the message containing only self as DOWN (self is what matters)
+        MembershipEntry selfEntry = gossipManager.getMembershipTable().get(selfNode.getNodeId());
+        if (selfEntry == null) return;
+
+        GossipMessage goodbyeMsg = new GossipMessage(List.of(selfEntry));
+
+        for (MembershipEntry target : targets) {
+            System.out.println("[ZMQ] Sending shutdown signal to " + target.getNode().getNodeId());
+            sendMessage(target.getNode().getNodeId(), "GOSSIP", (Object) goodbyeMsg.toBinaryJson());
+        }
     }
 
     public void submitCommand(Command cmd) {
