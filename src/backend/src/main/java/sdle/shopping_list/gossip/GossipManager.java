@@ -9,9 +9,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 import sdle.shopping_list.database.DatabaseManager;
@@ -28,20 +25,16 @@ public class GossipManager {
     private final DatabaseManager db;
     private final HashRing hashRing;
     private final Map<String, MembershipEntry> membershipTable;
-    private final ScheduledExecutorService scheduler;
-
     private ZeroMQManager zmqManager; // Add this field
 
     private static final int GOSSIP_FANOUT = 3; // Number of nodes to gossip with each round
-    private static final boolean GOSSIP_VERBOSE = true; // Enable verbose logging
+    private static final boolean GOSSIP_VERBOSE = false; // Enable verbose logging
 
     public GossipManager(HashRingNode selfNode, DatabaseManager db, HashRing hashRing, List<HashRingNode> seedNodes) {
         this.selfNode = selfNode;
         this.db = db;
         this.hashRing = hashRing;
         this.membershipTable = new ConcurrentHashMap<>();
-        this.scheduler = Executors.newScheduledThreadPool(2);
-
         initializeMembership(seedNodes);
     }
 
@@ -408,19 +401,6 @@ public class GossipManager {
         if (selfEntry != null) {
             // Increment heartbeat to ensure this "LEAVING" message overrides any recent "UP" messages
             updateMembershipState(selfEntry, MembershipState.LEAVING);
-        }
-
-        // Force an immediate broadcast of this new state
-        if (zmqManager != null) {
-            zmqManager.sendShutdownGossip();
-        }
-
-        // Shut down scheduler
-        scheduler.shutdown();
-        try {
-            scheduler.awaitTermination(1, TimeUnit.SECONDS); // Reduced timeout
-        } catch (InterruptedException e) {
-            scheduler.shutdownNow();
         }
 
         if (GOSSIP_VERBOSE) {

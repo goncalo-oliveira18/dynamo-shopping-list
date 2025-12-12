@@ -13,6 +13,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.stream.Collectors;
 
 import org.zeromq.SocketType;
 import org.zeromq.ZContext;
@@ -388,10 +389,7 @@ public class ZeroMQManager {
      */
     public void migrateStoredHandoffs() {
         // Find the successor
-        HashRingNode successor = hashRing.getNextHashRingNode(selfNode);
-        if (successor == null || successor.getNodeId().equals(selfNode.getNodeId())) {
-            return;
-        }
+        HashRingNode successor = this.findSurrogateNode(selfNode);
         // Get every hinted handoff stored locally
         Map<String, Map<String, String>> allHandoffs = db.getAllHintedHandoffs();
 
@@ -591,7 +589,6 @@ public class ZeroMQManager {
         List<HashRingNode> replicas = hashRing.getPreferenceList(key);
         List<HashRingNode> upNodes = gossipManager.getUpNodes();
         List<CompletableFuture<String>> futures = new ArrayList<>();
-
         for (HashRingNode replica : replicas) {
             if (replica.getNodeId().equals(selfNode.getNodeId())) {
                 continue; // Skip self
@@ -609,6 +606,8 @@ public class ZeroMQManager {
                 if (surrogate != null) {
                     System.out.println("[ZMQ] Replica " + replica.getNodeId() + " is DOWN. Using surrogate " + surrogate.getNodeId());
                     sendHintedHandoff(surrogate.getNodeId(), replica.getNodeId(), key, jsonValue);
+                }else{
+                    System.err.println("[ZMQ] No surrogate found for DOWN replica " + replica.getNodeId() + ". Hinted handoff skipped for key=" + key);
                 }
             }
         }
@@ -637,22 +636,36 @@ public class ZeroMQManager {
     public HashRingNode findSurrogateNode(HashRingNode failedNode) {
         List<HashRingNode> upNodes = gossipManager.getUpNodes();
         if (upNodes.isEmpty()) {
+            System.err.println("[WARN] No UP nodes available for surrogate selection.");
             return null;
         }
 
+        // "White List" (Who is alive?)
         Set<String> upNodeIds = upNodes.stream()
                 .map(HashRingNode::getNodeId)
-                .collect(java.util.stream.Collectors.toSet());
+                .collect(Collectors.toSet());
 
-        HashRingNode candidate = hashRing.getNextHashRingNode(failedNode);
-        while (candidate != null) {
-            if (upNodeIds.contains(candidate.getNodeId())) {
-                return candidate;
-            }
-            candidate = hashRing.getNextHashRingNode(candidate);
+        // "Black List" (Nodes to skip)
+        // Start with ALL nodes known to the ring...
+        Set<String> nodesToSkip = hashRing.getAllNodes().stream()
+                .map(HashRingNode::getNodeId)
+                .collect(Collectors.toSet());
+
+        // ...Remove the UP nodes (leaving only the SUSPECT nodes in the set)
+        nodesToSkip.removeAll(upNodeIds);
+        // Also skip ourselves
+        nodesToSkip.add(selfNode.getNodeId());
+
+        // Search for the next node in the ring that is UP and not in the skip list
+        HashRingNode surrogate = hashRing.getNextNode(failedNode.getNodeId(), nodesToSkip);
+
+        if (surrogate == null) {
+            System.err.println("[WARN] Could not find surrogate for " + failedNode.getNodeId());
+        } else {
+            System.out.println("[ZMQ] Surrogate found: " + surrogate.getNodeId());
         }
 
-        return null;
+        return surrogate;
     }
 
     private void handleForwardPutResponse(String senderId, ZMsg msg) {

@@ -79,15 +79,52 @@ public class HashRing {
         return entry.getValue();
     }
 
-    public HashRingNode getNextHashRingNode(HashRingNode node){
+    /**
+     * Returns an iterator that starts traversing the ring from the given key's hash.
+     * This allows stateful traversal (walking the ring) without resetting the position.
+     */
+    public java.util.Iterator<HashRingNode> getNodeIterator(String key) {
         TreeMap<Integer, HashRingNode> currentRing = this.ring;
         
-        if (currentRing.isEmpty()) return null;
-        int hash = hasher.computeHash(node.getNodeId());
+        if (currentRing.isEmpty()) {
+            return java.util.Collections.emptyIterator();
+        }
         
-        // Iterator uses the local reference
+        int hash = hasher.computeHash(key);
+        // Create the iterator on the current immutable ring snapshot
+        return new CircularRingIterator(currentRing, hash);
+    }
+
+    /**
+     * Get the next node in the ring for the given key, skipping nodes in nodesToSkip.
+     * Returns null if all nodes are skipped.
+     */
+    public HashRingNode getNextNode(String key, Set<String> nodesToSkip) {
+        // Fast Failure: If we have already skipped everyone, give up.
+        if (nodesToSkip.size() >= this.getNodeCount()) {
+            return null; 
+        }
+
+        TreeMap<Integer, HashRingNode> currentRing = this.ring;
+        if (currentRing.isEmpty()) return null;
+
+        int hash = hasher.computeHash(key);
         CircularRingIterator it = new CircularRingIterator(currentRing, hash);
-        return it.next();
+
+        // To prevent infinite loops if the ring changes concurrently,  scan at most the number of virtual nodes.
+        int attempts = 0;
+        int maxVirtualNodes = currentRing.size();
+
+        while (it.hasNext() && attempts < maxVirtualNodes) {
+            HashRingNode node = it.next();
+            if (!nodesToSkip.contains(node.getNodeId())) {
+                return node;
+            }
+            
+            attempts++;
+        }
+
+        return null;
     }
 
     public List<HashRingNode> getPreferenceList(String key) {
@@ -125,6 +162,9 @@ public class HashRing {
         return new ArrayList<>(this.nodeList);
     }
     
+    public int getNodeCount() {
+        return this.nodeList.size();
+    }
     public List<HashRingNode> getNodes() {
         return new ArrayList<>(this.nodeList);
     }
