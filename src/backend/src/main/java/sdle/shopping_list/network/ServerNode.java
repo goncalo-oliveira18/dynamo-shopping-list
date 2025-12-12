@@ -166,11 +166,9 @@ public class ServerNode {
                     .anyMatch(r -> r.getNodeId().equals(nodeInfo.getNodeId()));
 
             if (iAmInPreferenceList) {
-                System.out.println("I am in preference list for key=" + key + ", storing locally.");
                 ShoppingList clientList = ShoppingList.fromJson(json);
                 System.out.println("[DEBUG] Merging incoming list: ");
                 String existingJson = db.get(key);
-                System.out.println("existingJson: " + existingJson);
                 System.out.println("[DEBUG] Existing JSON for key=" + key );
                 if (existingJson != null) {
                     System.out.println("[DEBUG] Merging with existing list.");

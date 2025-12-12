@@ -1,24 +1,32 @@
 import { describe, it, expect } from "vitest"
-import { AWSet } from "../AWSet.js"
+import { AWSet } from "../AWSet"
+
+const values = (set) => [...set].sort()
 
 describe("AWSet", () => {
-    it("remove after add observed - remove wins", () => {
-        const s1 = new AWSet(1)
-        const s2 = new AWSet(2)
+    it("maintains add-wins semantics across replicas", () => {
+        const awSet1 = new AWSet(1)
+        const awSet2 = new AWSet(2)
 
-        // s1 adds
-        s1.add("apple")
+        awSet1.add("X")
+        awSet1.add("Y")
+        awSet2.add("Y")
+        awSet2.add("Z")
 
-        // s2 merges => sees add
-        s2.merge(s1)
-        expect(s2.contains("apple")).toBe(true)
+        awSet1.remove("X")
+        awSet2.remove("Y")
 
-        // s2 removes after seeing add
-        s2.remove("apple")
+        expect(values(awSet1.getElements())).toEqual(["Y"])
+        expect(values(awSet2.getElements())).toEqual(["Z"])
 
-        // Merge back: remove MUST win
-        s1.merge(s2)
+        awSet1.merge(awSet2)
 
-        expect(s1.contains("apple")).toBe(false)
+        expect(values(awSet1.getElements())).toEqual(["Y", "Z"])
+        expect(values(awSet2.getElements())).toEqual(["Z"])
+
+        awSet2.merge(awSet1)
+
+        expect(values(awSet1.getElements())).toEqual(["Y", "Z"])
+        expect(values(awSet2.getElements())).toEqual(["Y", "Z"])
     })
 })
