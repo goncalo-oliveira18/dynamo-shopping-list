@@ -26,8 +26,8 @@ class GossipMessageTest {
         HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 3, 1);
         
         List<MembershipEntry> members = new ArrayList<>();
-        members.add(new MembershipEntry(node1, MembershipState.UP, 5));
-        members.add(new MembershipEntry(node2, MembershipState.SUSPECT, 3));
+        members.add(new MembershipEntry(node1, MembershipState.UP, 5, new ArrayList<>()));
+        members.add(new MembershipEntry(node2, MembershipState.SUSPECT, 3, new ArrayList<>()));
         
         GossipMessage message = new GossipMessage(members);
         
@@ -40,8 +40,8 @@ class GossipMessageTest {
         HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 3, 1);
         
         List<MembershipEntry> members = new ArrayList<>();
-        members.add(new MembershipEntry(node1, MembershipState.UP, 5));
-        members.add(new MembershipEntry(node2, MembershipState.SUSPECT, 3));
+        members.add(new MembershipEntry(node1, MembershipState.UP, 5, new ArrayList<>()));
+        members.add(new MembershipEntry(node2, MembershipState.SUSPECT, 3, new ArrayList<>()));
         
         GossipMessage message = new GossipMessage(members);
         String json = message.toJson();

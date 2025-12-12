@@ -1,10 +1,7 @@
 package sdle.shopping_list.gossip;
 
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Optional;
-import java.util.Set;
+import java.util.*;
 import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.AfterEach;
@@ -33,6 +30,7 @@ class ShoppingListIntegrationTest {
         HashRingNode nodeInfo;
         DatabaseManager db;
         HashRing ring;
+        Map<String , MembershipEntry> membershipTable;
         GossipManager gossip;
         MockZeroMQManager zmq; 
 
@@ -42,14 +40,22 @@ class ShoppingListIntegrationTest {
             // Use distinct DB paths to avoid lock contention
             this.db = new DatabaseManager(tempDir.resolve(dbName).toString());
             this.ring = new HashRing();
+            this.membershipTable = new HashMap<>();
+            this.membershipTable.put(
+                id, new MembershipEntry(this.nodeInfo, MembershipState.UP, 0, ring.generateNodeHashes(nodeInfo))
+            );
+
         }
         
         void start(List<HashRingNode> seeds) {
             List<HashRingNode> allNodes = new ArrayList<>(seeds);
-            if (!seeds.contains(this.nodeInfo)) allNodes.add(this.nodeInfo);
-            this.ring.updateNodes(allNodes);
+            for (HashRingNode n : allNodes) {
+                membershipTable.put(
+                    n.getNodeId(), new MembershipEntry(n, MembershipState.UP, 0, ring.generateNodeHashes(n)));
+            }
+            this.ring.syncRingWithMembership(membershipTable);
 
-            this.gossip = new GossipManager(nodeInfo, db, ring, seeds);
+            this.gossip = new GossipManager(nodeInfo, db, ring, membershipTable);
             this.zmq = new MockZeroMQManager(db); 
             this.gossip.setZmqManager(this.zmq);
         }
@@ -138,10 +144,16 @@ class ShoppingListIntegrationTest {
         
         cluster.add(n4); cluster.add(n5);
         List<HashRingNode> newTopology = cluster.stream().map(n -> n.nodeInfo).collect(Collectors.toList());
+        Map<String, MembershipEntry> membershipTableOther = new HashMap<>();
+        for ( HashRingNode node : newTopology) {
+            membershipTableOther.put(
+                node.getNodeId(), new MembershipEntry(node, MembershipState.UP, 0, (new HashRing()).generateNodeHashes(node))
+            );
+        }
         
         // Trigger "HandleTopologyChange"
         for (MockNode node : cluster) {
-            node.ring.updateNodes(newTopology);
+            node.ring.syncRingWithMembership(membershipTableOther);
             
             // If it's an old node, trigger the rebalance logic manually
             if (List.of("node1","node2","node3").contains(node.id)) {
@@ -182,9 +194,14 @@ class ShoppingListIntegrationTest {
         System.out.println("=== STEP 6: Update Survivors & Verify ===");
         // Update Topology for survivors
         List<HashRingNode> survivorTopology = cluster.stream().map(n -> n.nodeInfo).collect(Collectors.toList());
-        
+        Map<String, MembershipEntry> membershipTableOther2 = new HashMap<>();
+        for ( HashRingNode node : survivorTopology) {
+            membershipTableOther2.put(
+                    node.getNodeId(), new MembershipEntry(node, MembershipState.UP, 0, (new HashRing()).generateNodeHashes(node))
+            );
+        }
         for (MockNode node : cluster) {
-            node.ring.updateNodes(survivorTopology);
+            node.ring.syncRingWithMembership(membershipTableOther2);
             // Simulate repair: Pushing data to new replicas
             for (String key : keys) {
                  List<HashRingNode> newPref = node.ring.getPreferenceList(key);
@@ -214,10 +231,16 @@ class ShoppingListIntegrationTest {
         
         cluster.add(recoveredNode);
         List<HashRingNode> recoveredTopology = cluster.stream().map(n -> n.nodeInfo).collect(Collectors.toList());
+        Map<String, MembershipEntry> membershipTableOther3 = new HashMap<>();
+        for ( HashRingNode node : recoveredTopology) {
+            membershipTableOther3.put(
+                    node.getNodeId(), new MembershipEntry(node, MembershipState.UP, 0, (new HashRing()).generateNodeHashes(node))
+            );
+        }
         
         // Update everyone
         for (MockNode node : cluster) {
-            node.ring.updateNodes(recoveredTopology);
+            node.ring.syncRingWithMembership(membershipTableOther3);
             // Trigger Rebalance (Push to Node 4)
              for (String key : keys) {
                  List<HashRingNode> newPref = node.ring.getPreferenceList(key);

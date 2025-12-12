@@ -2,6 +2,7 @@ package sdle.shopping_list.gossip;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Map;
 
 import org.junit.jupiter.api.AfterEach;
@@ -22,6 +23,7 @@ class GossipFailureDetectionTest {
 
     private DatabaseManager db;
     private HashRing hashRing;
+    private Map<String, MembershipEntry> membershipTable;
     private GossipManager gossipManager;
     private HashRingNode selfNode;
 
@@ -41,10 +43,10 @@ class GossipFailureDetectionTest {
 
     @Test
     void failureCountsAndTransitions() {
-        gossipManager = new GossipManager(selfNode, db, hashRing, new ArrayList<>());
+        gossipManager = new GossipManager(selfNode, db, hashRing, new HashMap<>());
 
         HashRingNode nodeA = new HashRingNode("nodeA", "localhost", 8081, 3, 1);
-        gossipManager.addToMembershipTable("nodeA", new MembershipEntry(nodeA, MembershipState.UP, 0));
+        gossipManager.addToMembershipTable("nodeA", new MembershipEntry(nodeA, MembershipState.UP, 0, new ArrayList<>()));
 
         // simulate 1 failure -> SUSPECT
         gossipManager.markNodeUnresponsive("nodeA");
@@ -63,13 +65,13 @@ class GossipFailureDetectionTest {
 
     @Test
     void suspectRespondsThenRecovers() throws Exception {
-        gossipManager = new GossipManager(selfNode, db, hashRing, new ArrayList<>());
+        gossipManager = new GossipManager(selfNode, db, hashRing, new HashMap<>());
         // Set a mock ZMQ manager to avoid NPE
         MockZeroMQManager mockZmq = new MockZeroMQManager();
         gossipManager.setZmqManager(mockZmq);
 
         HashRingNode nodeB = new HashRingNode("nodeB", "localhost", 8082, 3, 1);
-        gossipManager.addToMembershipTable("nodeB", new MembershipEntry(nodeB, MembershipState.SUSPECT, 0));
+        gossipManager.addToMembershipTable("nodeB", new MembershipEntry(nodeB, MembershipState.SUSPECT, 0, new ArrayList<>()));
 
         // ensure it has failure counts
         gossipManager.markNodeUnresponsive("nodeB");
