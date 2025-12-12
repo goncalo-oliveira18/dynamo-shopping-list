@@ -8,7 +8,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 import sdle.shopping_list.database.DatabaseManager;
@@ -23,7 +22,7 @@ public class GossipManager {
 
     private final HashRingNode selfNode;
     private final DatabaseManager db;
-    private ZeroMQManager zmqManager; // Add this field
+    private ZeroMQManager zmqManager;
     private final HashRing hashRing;
     private final Map<String, MembershipEntry> membershipTable;
 
@@ -44,33 +43,6 @@ public class GossipManager {
      */
     public void setZmqManager(ZeroMQManager zmqManager) {
         this.zmqManager = zmqManager;
-    }
-
-    /**
-     * Called after ZMQ Manager is set to perform initial maintenance:
-     * Restore any hinted handoffs for nodes we know are UP (seed nodes)
-     * For the other nodes (LOADED_FROM_DB), we wait for them to gossip with us first.
-     */
-    public void performStartupMaintenance(List<HashRingNode> seedNodes) {
-        if (zmqManager == null) return;
-
-        Set<String> upNodes = seedNodes.stream()
-            .map(e -> e.getNodeId())
-            .collect(Collectors.toSet());
-
-        // Don't try to restore to self
-        upNodes.remove(selfNode.getNodeId());
-
-        if (!upNodes.isEmpty()) {
-            if (GOSSIP_VERBOSE) {
-                System.out.println("[GOSSIP] Performing startup handoff check for: " + upNodes);
-            }
-            try {
-                handleRecoveredNodes(upNodes);
-            } catch (Exception e) {
-                System.err.println("[GOSSIP] Error during startup handoff restoration: " + e.getMessage());
-            }
-        }
     }
 
     /**
@@ -102,7 +74,7 @@ public class GossipManager {
         Set<String> newlyAddedNodes = new HashSet<>();
         Set<String> recoveredNodes = new HashSet<>();
         if (GOSSIP_VERBOSE) {
-            System.out.println("[GOSSIP] Merging gossip from " + sourceNodeId);
+            System.out.println("[GOSSIP] Merging gossip from " + sourceNodeId + " with " + incomingMsg.getMembers().size() + " entries");
         }
 
         for (MembershipEntry incoming : incomingMsg.getMembers()) {
@@ -112,22 +84,6 @@ public class GossipManager {
             String nodeId = incoming.getNode().getNodeId();
 
             MembershipEntry existing = membershipTable.get(nodeId);
-
-            //logic to see which hashes to pick
-            List<Integer> hashes = new ArrayList<>();
-            if(existing != null) {
-                if(incoming.isNewerThan(existing)){
-                    hashes = incoming.getHashes();
-                } else {
-                    if(incoming.getHashes().isEmpty()){
-                        hashes = existing.getHashes();
-                    } else {
-                        hashes = incoming.getHashes();
-                    }
-                }
-            } else{
-                hashes = incoming.getHashes();
-            }
 
             if (existing == null || incoming.isNewerThan(existing) || incoming.getState() == MembershipState.LEAVING) {
 
@@ -160,13 +116,21 @@ public class GossipManager {
                     // And source node is UP if (it just gossiped with us), if not LEAVING
                     if(incoming.getState() != MembershipState.LEAVING) {
                         updateMembershipState(incoming, MembershipState.UP);
+                        // Preserve our existing hashes
+                        if (nodeId.equals(selfNode.getNodeId()) && existing != null) {
+                            incoming.setHashes(existing.getHashes());
+                        }
                     }
                     // If the node that contacted us is LEAVING, mark it as DOWN
                     // We need the difference between LEAVING and DOWN when merging gossip
                     //  to avoid marking the node that contacted us as UP
                     else updateMembershipState(incoming, MembershipState.DOWN);
                 }
-                incoming.setHashes(hashes);
+                if(!nodeId.equals(selfNode.getNodeId()) && (existing == null || existing.getHashes() == null || !existing.getHashes().equals(incoming.getHashes()))){
+                    if(GOSSIP_VERBOSE) System.out.println("[GOSSIP] Updating hashes for node " + nodeId);
+                    // Hashes changed, need to update ring
+                    ringChanged = true;
+                }
 
                 membershipTable.put(nodeId, incoming);
 
@@ -179,9 +143,6 @@ public class GossipManager {
                 if (isRecoveredNode) {
                     recoveredNodes.add(nodeId);
                 }
-            }else{
-                existing.setHashes(hashes);
-                membershipTable.put(nodeId, existing);
             }
         }
 
@@ -440,7 +401,6 @@ public class GossipManager {
             if (GOSSIP_VERBOSE) {
                 System.out.println("[GOSSIP] Marked node as DOWN from LOADED_FROM_DB: " + nodeId);
             }
-            hashRing.syncRingWithMembership(membershipTable);
             persistMembership();
         }
     }

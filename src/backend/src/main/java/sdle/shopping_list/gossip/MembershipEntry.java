@@ -1,13 +1,13 @@
 package sdle.shopping_list.gossip;
 
+import java.util.List;
+
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.ObjectMapper;
-
 import com.fasterxml.jackson.dataformat.smile.databind.SmileMapper;
-import sdle.shopping_list.hashring.HashRingNode;
 
-import java.util.List;
+import sdle.shopping_list.hashring.HashRingNode;
 
 /**
  * Represents a node's membership information including its state and heartbeat.
@@ -72,8 +72,11 @@ public class MembershipEntry {
         if (this.heartbeat != other.heartbeat) {
             return this.heartbeat > other.heartbeat;
         }
-        // If heartbeats are equal, prefer UP > SUSPECT > LEAVING
-        return this.state.ordinal() < other.state.ordinal();
+        // If heartbeats are equal, prefer UP > SUSPECT > LEAVING > DOWN > LOADED_FROM_DB
+        if (this.state != other.state) {
+            return this.state.ordinal() < other.state.ordinal();
+        }
+        return this.hashes.size() > other.hashes.size();
     }
 
     public String toJson() {
@@ -117,6 +120,6 @@ public class MembershipEntry {
     @Override
     public String toString() {
         return "MembershipEntry{nodeId=" + node.getNodeId() + 
-               ", state=" + state + ", heartbeat=" + heartbeat + "}";
+               ", state=" + state + ", heartbeat=" + heartbeat + ", hashes=" + hashes + "}";
     }
 }

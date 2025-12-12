@@ -42,7 +42,6 @@ public class ServerNode {
         this.gossipManager = new GossipManager(nodeInfo, db, clusterRing, membershipTable);
         this.zmqManager = new ZeroMQManager(nodeInfo, db, clusterRing, gossipManager);
         this.gossipManager.setZmqManager(zmqManager);
-        this.gossipManager.performStartupMaintenance(seedNodes);
     }
 
     /**
@@ -61,10 +60,6 @@ public class ServerNode {
                     membershipEntry.setHeartbeat(0);
                     membershipTable.put(nodeId, membershipEntry );
 
-               }else if(seedNodes.contains(membershipEntry.getNode())){
-                    membershipEntry.setHeartbeat(0);
-                    membershipEntry.setState(MembershipState.UP);
-                    membershipTable.put(nodeId, membershipEntry );
                }else{
                     membershipEntry.setHeartbeat(0);
                     // we need to contact it to get latest state
