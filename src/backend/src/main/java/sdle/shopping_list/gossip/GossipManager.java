@@ -7,10 +7,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 import sdle.shopping_list.database.DatabaseManager;
@@ -27,8 +25,6 @@ public class GossipManager {
     private final DatabaseManager db;
     private final HashRing hashRing;
     private final Map<String, MembershipEntry> membershipTable;
-    private final ScheduledExecutorService scheduler;
-
     private ZeroMQManager zmqManager; // Add this field
 
     private static final int GOSSIP_FANOUT = 3; // Number of nodes to gossip with each round
@@ -39,8 +35,6 @@ public class GossipManager {
         this.db = db;
         this.hashRing = hashRing;
         this.membershipTable = new ConcurrentHashMap<>();
-        this.scheduler = Executors.newScheduledThreadPool(2);
-
         initializeMembership(seedNodes);
     }
 
@@ -118,6 +112,33 @@ public class GossipManager {
     }
 
     /**
+     * Called after ZMQ Manager is set to perform initial maintenance:
+     * Restore any hinted handoffs for nodes we know are UP (seed nodes)
+     * For the other nodes (LOADED_FROM_DB), we wait for them to gossip with us first.
+     */
+    public void performStartupMaintenance(List<HashRingNode> seedNodes) {
+        if (zmqManager == null) return;
+
+        Set<String> upNodes = seedNodes.stream()
+            .map(e -> e.getNodeId())
+            .collect(Collectors.toSet());
+
+        // Don't try to restore to self
+        upNodes.remove(selfNode.getNodeId());
+
+        if (!upNodes.isEmpty()) {
+            if (GOSSIP_VERBOSE) {
+                System.out.println("[GOSSIP] Performing startup handoff check for: " + upNodes);
+            }
+            try {
+                handleRecoveredNodes(upNodes);
+            } catch (Exception e) {
+                System.err.println("[GOSSIP] Error during startup handoff restoration: " + e.getMessage());
+            }
+        }
+    }
+
+    /**
      * Handle incoming gossip from a peer. Returns our membership table as
      * response.
      */
@@ -142,7 +163,7 @@ public class GossipManager {
      * Merge incoming gossip with local membership table.
      */
     private synchronized void mergeGossip(GossipMessage incomingMsg, String sourceNodeId) throws Exception {
-        boolean changed = false;
+        boolean ringChanged = false;
         Set<String> newlyAddedNodes = new HashSet<>();
         Set<String> recoveredNodes = new HashSet<>();
         if (GOSSIP_VERBOSE) {
@@ -157,29 +178,42 @@ public class GossipManager {
 
             MembershipEntry existing = membershipTable.get(nodeId);
 
-            if (existing == null || incoming.isNewerThan(existing)) {
+            if (existing == null || incoming.isNewerThan(existing) || incoming.getState() == MembershipState.LEAVING) {
 
                 // isNewUpNode: flag that indicates the need to rebalance keys
                 // whether because a node didn't exist or was DOWN, and now will be UP
                 boolean isNewUpNode = (existing == null || existing.getState() == MembershipState.DOWN || existing.getState() == MembershipState.LOADED_FROM_DB)
                         && incoming.getState() == MembershipState.UP;
 
-                // isRecoveredNode: flag that indicates a node was SUSPECT and is now UP
-                // This triggers hinted handoff restoration
+                // isRecoveredNode: flag that triggers hinted handoff restoration check
+                // Used when a node transitions from SUSPECT
+                // or LOADED_FROM_DB to UP (to handle when a node comes back online after failure and had hinted handoffs stored)
                 boolean isRecoveredNode = existing != null 
-                        && existing.getState() == MembershipState.SUSPECT 
-                        && incoming.getState() == MembershipState.UP;
+                        && ((existing.getState() == MembershipState.SUSPECT 
+                        && incoming.getState() == MembershipState.UP)
+                        || (existing.getState() == MembershipState.LOADED_FROM_DB 
+                        && incoming.getState() == MembershipState.UP));
 
-                // changed: flag to trigger hash ring update and persistence
+                boolean isNewDownNode = (existing != null
+                        && (existing.getState() == MembershipState.UP || existing.getState() == MembershipState.SUSPECT))
+                        && incoming.getState() == MembershipState.DOWN;
+
+                // ringChanged: flag to trigger hash ring update and persistence
                 // necessary if isNewUpNode or node going DOWN
-                if (!changed) {
-                    changed = isNewUpNode || incoming.getState() == MembershipState.DOWN;
+                if (!ringChanged) {
+                    ringChanged = isNewUpNode || isNewDownNode || incoming.getState() == MembershipState.LEAVING;
                 }
 
                 if (nodeId.equals(selfNode.getNodeId()) || nodeId.equals(sourceNodeId)) {
                     // Make sure we never demote ourselves
-                    // And source node is UP (it just gossiped with us)
-                    updateMembershipState(incoming, MembershipState.UP);
+                    // And source node is UP if (it just gossiped with us), if not LEAVING
+                    if(incoming.getState() != MembershipState.LEAVING) {
+                        updateMembershipState(incoming, MembershipState.UP);
+                    }
+                    // If the node that contacted us is LEAVING, mark it as DOWN
+                    // We need the difference between LEAVING and DOWN when merging gossip
+                    //  to avoid marking the node that contacted us as UP
+                    else updateMembershipState(incoming, MembershipState.DOWN);
                 }
                 membershipTable.put(nodeId, incoming);
 
@@ -195,13 +229,9 @@ public class GossipManager {
             }
         }
 
-        if (changed) {
-            updateHashRing();
-            persistMembership();
-            // Handle key redistribution for newly added UP nodes (ignores SUSPECT nodes)
-            if (!newlyAddedNodes.isEmpty()) {
-                handleNewNodesJoined(newlyAddedNodes);
-            }
+        if (ringChanged) {
+            // Handle key redistribution for newly added UP nodes or nodes going DOWN
+            handleTopologyChange();
         }
         
         // Handle hinted handoff restoration for recovered nodes (SUSPECT -> UP)
@@ -221,74 +251,104 @@ public class GossipManager {
     }
 
     /**
-     * Handle key redistribution when new nodes join the cluster. For each key
-     * we own, check if it should be transferred to the new node.
+     * Handles any topology change (Join, Leave, Failure).
+     * Calculates the difference between Old and New rings to minimize traffic.
      */
-    private void handleNewNodesJoined(Set<String> newNodeIds) {
-        if (GOSSIP_VERBOSE) {
-            System.out.println("[GOSSIP] Handling key redistribution for new nodes: " + newNodeIds);
-        }
+    private synchronized void handleTopologyChange() {
+        // 1. SNAPSHOT: Capture the state of the ring BEFORE the update
+        HashRing oldRing = this.hashRing.snapshot();
 
-        // Get all application keys (non-membership keys) from database
-        List<String> allKeys = db.listApplicationKeys();
-        if (GOSSIP_VERBOSE) {
-            System.out.println("[GOSSIP] Total application keys to check: " + allKeys.size());
-        }
-        for (String key : allKeys) {
-            // Get the new preference list for this key
-            List<HashRingNode> newPreferenceList = hashRing.getPreferenceList(key);
+        // 2. UPDATE: Apply the changes to the live ring
+        // (This updates the internal TreeMap of 'this.hashRing')
+        updateHashRing();
+        persistMembership();
 
-            if (newPreferenceList.isEmpty()) {
-                if (GOSSIP_VERBOSE) {
-                    System.out.println("[GOSSIP] Preference list is empty for key '" + key + "'");
+        // 3. ASYNC REBALANCE: Calculate diffs and sync
+        CompletableFuture.runAsync(() -> {
+            List<String> allKeys = db.listApplicationKeys();
+
+            for (String key : allKeys) {
+                // Get the preference lists from BOTH rings
+                List<HashRingNode> oldPrefList = oldRing.getPreferenceList(key);
+                List<HashRingNode> newPrefList = hashRing.getPreferenceList(key);
+
+                if (newPrefList.isEmpty()) continue;
+                HashRingNode newCoordinator = newPrefList.get(0);
+
+                // --- RESPONSIBILITY CHECK (The "First Survivor" Rule) ---
+                // We cannot rely on the New Coordinator because they might be a newly joined node
+                // Instead, the First UP node from the OLD preference list is responsible
+                // for copying data to the new nodes.
+
+                boolean amIResponsible = false;
+
+                // 1. If Old List is empty (Cluster startup), no one is responsible
+                if (oldPrefList.isEmpty()) {
+                    continue; // No data to transfer
+                } else {
+                    // 2. Iterate through the OLD list to find the first "survivor"
+                    for (HashRingNode oldNode : oldPrefList) {
+                        // Check if this old node is currently UP
+                        if (oldNode.getNodeId().equals(selfNode.getNodeId())) {
+                            amIResponsible = true;
+                            break;
+                        }
+                        MembershipEntry entry = membershipTable.get(oldNode.getNodeId());
+                        boolean isUp = (entry != null && entry.getState() == MembershipState.UP);
+
+                        if (isUp) {
+                            // I found someone else who is UP and has higher priority (earlier in old list).
+                            // They will handle it. I can relax.
+                            amIResponsible = false;
+                            break;
+                        }
+                        // If node isn't UP, we continue loop to the next replica (Backup takes over)
+                    }
                 }
-                continue;
-            }
 
-            // Check if any of the nodes in the new preference list are newly added
-            boolean prefListContainsNewNode = newPreferenceList.stream()
-                    .anyMatch(node -> newNodeIds.contains(node.getNodeId()));
-
-            if (!prefListContainsNewNode) {
-                if (GOSSIP_VERBOSE) {
-                    System.out.println("[GOSSIP] Key '" + key + "' is not affected by new nodes");
+                if (!amIResponsible) {
+                    continue; // Not my job
                 }
-                continue; // This key is not affected by the new nodes
-            }
 
-            // All the nodes that remain in the preference list will transfer the key to the new nodes
-            // TODO: Optimize so only one node transfers the key? (Coordinator - need efficient logic to know which keys is coordinating)
-            // TODO: Or CRDT logic in replica PUT 
-            // Find which new node(s) should receive this key
-            for (HashRingNode node : newPreferenceList) {
-                if (newNodeIds.contains(node.getNodeId())) {
-                    // Transfer key to new node
+                // --- CALCULATE DIFF ---
+                // Which nodes are in the New List but were NOT in the Old List?
+                // These are the only ones that need the data.
+                Set<String> oldNodeIds = oldPrefList.stream()
+                    .map(HashRingNode::getNodeId)
+                    .collect(Collectors.toSet());
+
+                List<HashRingNode> targetNodes = new ArrayList<>();
+                for (HashRingNode node : newPrefList) {
+                    // If node wasn't in the list before, it needs the data
+                    if (!oldNodeIds.contains(node.getNodeId())) {
+                        targetNodes.add(node);
+                    }
+                }
+
+                // --- EXECUTE TRANSFER ---
+                if (!targetNodes.isEmpty()) {
                     String value = db.get(key);
-                    if (value != null) {
-                        transferKeyToNode(node, key, value);
+                    for (HashRingNode target : targetNodes) {
+                        // Skip self (obviously)
+                        if (target.getNodeId().equals(selfNode.getNodeId())) continue;
+
+                        if (GOSSIP_VERBOSE) {
+                            System.out.println("[REBALANCE] Sending key " + key + " to NEW replica " + target.getNodeId());
+                        }
+
+                        if (zmqManager == null) {
+                            System.err.println("[GOSSIP] ZeroMQManager not set, cannot transfer key");
+                            return;
+                        }
+
+                        // Send REBALANCE_PUT
+                        // Note: If this was triggered by a Node Leave, we are 'restoring' redundancy.
+                        // If triggered by Node Join, we are 'offloading' or 'copying' data.
+                        zmqManager.sendRebalancePut(target.getNodeId(), key, value);
                     }
                 }
             }
-        }
-    }
-
-    /**
-     * Transfer a key-value pair to another node via ZeroMQ rebalance PUT. This
-     * is called during rebalancing when new nodes join.
-     */
-    private void transferKeyToNode(HashRingNode targetNode, String key, String value) {
-        if (GOSSIP_VERBOSE) {
-            System.out.println("[GOSSIP] Transferring key '" + key + "' to node " + targetNode.getNodeId());
-        }
-
-        if (zmqManager == null) {
-            System.err.println("[GOSSIP] ZeroMQManager not set, cannot transfer key");
-            return;
-        }
-
-        // Use ZeroMQ manager to send rebalance PUT
-        
-        zmqManager.sendRebalancePut(targetNode.getNodeId(), key, value);
+        });
     }
 
     /**
@@ -329,26 +389,18 @@ public class GossipManager {
     }
 
     /**
-     * Graceful shutdown: mark self as LEAVING, gossip to peers, transfer data.
+     * Graceful shutdown: mark self as DOWN, gossip to peers immediately.
      */
     public void shutdown() {
         if (GOSSIP_VERBOSE) {
             System.out.println("[GOSSIP] Starting graceful shutdown...");
         }
 
-        // Mark self as LEAVING
+        // 1. Mark self as DOWN
         MembershipEntry selfEntry = membershipTable.get(selfNode.getNodeId());
         if (selfEntry != null) {
+            // Increment heartbeat to ensure this "LEAVING" message overrides any recent "UP" messages
             updateMembershipState(selfEntry, MembershipState.LEAVING);
-        }
-
-        // Note: LEAVING state gossip is handled by ZeroMQ manager's periodic gossip
-        // Shut down scheduler
-        scheduler.shutdown();
-        try {
-            scheduler.awaitTermination(5, TimeUnit.SECONDS);
-        } catch (InterruptedException e) {
-            scheduler.shutdownNow();
         }
 
         if (GOSSIP_VERBOSE) {
@@ -394,9 +446,7 @@ public class GossipManager {
                 }
                 persistMembership();
 
-                Set<String> newNodes = new HashSet<>();
-                newNodes.add(nodeId);
-                handleNewNodesJoined(newNodes);
+                handleTopologyChange();
 
                 if (previousState == MembershipState.SUSPECT) {
                     Set<String> recoveredNodes = new HashSet<>();
@@ -439,7 +489,7 @@ public class GossipManager {
             if (GOSSIP_VERBOSE) {
                 System.out.println("[GOSSIP] Marked node as SUSPECT: " + nodeId);
             }
-        } else if (entry.getState() == MembershipState.SUSPECT && entry.getFailureCount() >= 300) {
+        } else if (entry.getState() == MembershipState.SUSPECT && entry.getFailureCount() >= 100) {
             updateMembershipState(entry, MembershipState.DOWN);
             if (GOSSIP_VERBOSE) {
                 System.out.println("[GOSSIP] Marked node as DOWN: " + nodeId);

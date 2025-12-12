@@ -165,10 +165,11 @@ class GossipManagerTest {
     }
 
     @Test
-    void testHandleIncomingGossipPromoteSuspectToUp() {
+    void testHandleIncomingGossipPromoteSuspectToUp() throws Exception {
         List<HashRingNode> seedNodes = new ArrayList<>();
         gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
-        gossipManager.setZmqManager(new MockZeroMQManager());
+        MockZeroMQManager mockZmq = new MockZeroMQManager();
+        gossipManager.setZmqManager(mockZmq);
         // Add node2 as SUSPECT
         HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 3, 1);
         MembershipEntry entry2 = new MembershipEntry(node2, MembershipState.SUSPECT, 5);
@@ -477,12 +478,13 @@ class GossipManagerTest {
     }
 
     @Test
-    void testMarkNodeResponsiveResetsFailureAndPromotes() {
+    void testMarkNodeResponsiveResetsFailureAndPromotes() throws Exception {
         List<HashRingNode> seedNodes = new ArrayList<>();
         gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
         
         // Set a mock ZMQ manager to avoid NPE
-        gossipManager.setZmqManager(new MockZeroMQManager());
+        MockZeroMQManager mockZmq = new MockZeroMQManager();
+        gossipManager.setZmqManager(mockZmq);
 
         // Add node2 as SUSPECT with failures
         HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 3, 1);
@@ -526,6 +528,10 @@ class GossipManagerTest {
         @Override
         public void restoreHintedHandoff(String targetNodeId) {
             // Do nothing - just a mock
+        }
+        @Override
+        public void sendShutdownGossip() {
+            // Do nothing
         }
     }
 

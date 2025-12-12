@@ -122,6 +122,40 @@ public class DatabaseManager {
     }
 
     /**
+     * Retrieves ALL hinted handoff entries in a single scan.
+     * Returns: Map<TargetNodeId, Map<OriginalKey, JsonValue>>
+     */
+    public Map<String, Map<String, String>> getAllHintedHandoffs() {
+        Map<String, Map<String, String>> result = new HashMap<>();
+        
+        try (RocksIterator it = db.newIterator()) {
+            // Start seeking at the prefix
+            for (it.seek(encode(HANDOFF_PREFIX)); it.isValid(); it.next()) {
+                String fullKey = decode(it.key());
+                
+                // Stop if we've moved past the handoff section
+                if (!fullKey.startsWith(HANDOFF_PREFIX)) break;
+
+                // Format is: __handoff__/targetNodeId:originalKey
+                // Remove prefix
+                String content = fullKey.substring(HANDOFF_PREFIX.length());
+                
+                // Split targetNodeId and originalKey
+                int colonIndex = content.indexOf(':');
+                if (colonIndex == -1) continue; // Malformed key, skip
+
+                String targetNodeId = content.substring(0, colonIndex);
+                String originalKey = content.substring(colonIndex + 1);
+                String value = decode(it.value());
+
+                // Group by TargetNodeId
+                result.computeIfAbsent(targetNodeId, k -> new HashMap<>())
+                      .put(originalKey, value);
+            }
+        }
+        return result;
+    }
+    /**
      * Delete a specific hinted handoff entry.
      */
     public void deleteHintedHandoff(String targetNodeId, String key) {

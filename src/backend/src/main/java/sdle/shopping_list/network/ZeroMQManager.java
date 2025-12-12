@@ -1,6 +1,7 @@
 package sdle.shopping_list.network;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -12,8 +13,13 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.stream.Collectors;
 
-import org.zeromq.*;
+import org.zeromq.SocketType;
+import org.zeromq.ZContext;
+import org.zeromq.ZFrame;
+import org.zeromq.ZMQ;
+import org.zeromq.ZMsg;
 
 import sdle.shopping_list.CRDT.ShoppingList;
 import sdle.shopping_list.database.DatabaseManager;
@@ -84,12 +90,18 @@ public class ZeroMQManager {
 
                     // Handle incoming messages
                     if (poller.pollin(0)) {
-                        try {
-                            handleIncomingMessage();
-                        } catch (Exception e) {
-                            System.err.println("[ZMQ] Error handling incoming message: " + e.getMessage());
-                            e.printStackTrace();
-                            // continue loop to stay alive
+                        if(running){
+                            try {
+                                handleIncomingMessage();
+                            } catch (Exception e) {
+                                System.err.println("[ZMQ] Error handling incoming message: " + e.getMessage());
+                                e.printStackTrace();
+                                // continue loop to stay alive
+                            }
+                        } else{
+                            // We are shutting down. Drain the socket but ignore content
+                            // to prevent ZMQ buffer buildup until we close.
+                            ZMsg.recvMsg(router).destroy();
                         }
                     }
 
@@ -102,22 +114,24 @@ public class ZeroMQManager {
                     }
 
                     // Check for request timeouts
-                    try {
-                        checkTimeouts();
-                    } catch (Exception e) {
-                        System.err.println("[ZMQ] Error checking timeouts: " + e.getMessage());
-                        e.printStackTrace();
-                    }
-
-                    // Perform gossip round if interval elapsed
-                    if (System.currentTimeMillis() - lastGossipTime >= GOSSIP_INTERVAL_MS) {
+                    if(running){
                         try {
-                            performGossipRound();
+                            checkTimeouts();
                         } catch (Exception e) {
-                            System.err.println("[ZMQ] Error performing gossip round: " + e.getMessage());
+                            System.err.println("[ZMQ] Error checking timeouts: " + e.getMessage());
                             e.printStackTrace();
                         }
-                        lastGossipTime = System.currentTimeMillis();
+
+                        // Perform gossip round if interval elapsed
+                        if (System.currentTimeMillis() - lastGossipTime >= GOSSIP_INTERVAL_MS) {
+                            try {
+                                performGossipRound();
+                            } catch (Exception e) {
+                                System.err.println("[ZMQ] Error performing gossip round: " + e.getMessage());
+                                e.printStackTrace();
+                            }
+                            lastGossipTime = System.currentTimeMillis();
+                        }
                     }
                 } catch (RuntimeException e) {
                     System.err.println("[ZMQ] Reactor loop runtime error: " + e.getMessage());
@@ -370,6 +384,38 @@ public class ZeroMQManager {
         return future;
     }
 
+    /**
+     * Part of the Graceful Shutdown procedure
+     * Dump all stored Hinted Handoffs to my direct successor in the ring.
+     * They are inheriting my range, so they inherit my "surrogate" duties.
+     */
+    public void migrateStoredHandoffs() {
+        // Find the successor
+        HashRingNode successor = this.findSurrogateNode(selfNode);
+        // Get every hinted handoff stored locally
+        Map<String, Map<String, String>> allHandoffs = db.getAllHintedHandoffs();
+
+        for (Map.Entry<String, Map<String, String>> targetEntry : allHandoffs.entrySet()) {
+            String targetId = targetEntry.getKey();
+            Map<String, String> items = targetEntry.getValue();
+
+            for (Map.Entry<String, String> item : items.entrySet()) {
+                String key = item.getKey();
+                String jsonVal = item.getValue();
+
+                try {
+                    ShoppingList sl = ShoppingList.fromJson(jsonVal);
+                System.out.println("[SHUTDOWN] Migrating handoff key=" + key + " for target " + targetId + " to successor " + successor.getNodeId());
+                    // Fire-and-Forget
+                    sendMessage(successor.getNodeId(), "HINTED_HANDOFF", 
+                        targetId, key, sl.toBinaryJson(), "NO_ACK_NEEDED");
+                } catch (Exception e) {
+                    System.err.println("[SHUTDOWN] Failed to migrate handoff: " + e.getMessage());
+                }
+            }
+        }
+    }
+
     public void sendRebalancePut(String nodeId, String key, String jsonValue) {
         pendingRebalanceAcks.computeIfAbsent(key, k -> ConcurrentHashMap.newKeySet()).add(nodeId);
         try{
@@ -416,10 +462,6 @@ public class ZeroMQManager {
         }
     }
 
-
-
-
-
     private ZMQ.Socket getOrCreateDealer(String nodeId) {
         return dealerSockets.computeIfAbsent(nodeId, id -> {
             MembershipEntry entry = gossipManager.getMembershipTable().get(id);
@@ -460,6 +502,26 @@ public class ZeroMQManager {
             }
             return false;
         });
+    }
+
+    /**
+     * Queues a command to broadcast the current membership state (which is now DOWN)
+     * to random peers immediately.
+     */
+    public void sendShutdownGossip() {
+        running = false;
+        List<MembershipEntry> targets = gossipManager.selectGossipTargets();
+
+        // Construct the message containing only self as DOWN (self is what matters)
+        MembershipEntry selfEntry = gossipManager.getMembershipTable().get(selfNode.getNodeId());
+        if (selfEntry == null) return;
+
+        GossipMessage goodbyeMsg = new GossipMessage(List.of(selfEntry));
+
+        for (MembershipEntry target : targets) {
+            System.out.println("[ZMQ] Sending shutdown signal to " + target.getNode().getNodeId());
+            sendMessage(target.getNode().getNodeId(), "GOSSIP", (Object) goodbyeMsg.toBinaryJson());
+        }
     }
 
     public void submitCommand(Command cmd) {
@@ -529,7 +591,6 @@ public class ZeroMQManager {
         List<HashRingNode> replicas = hashRing.getPreferenceList(key);
         List<HashRingNode> upNodes = gossipManager.getUpNodes();
         List<CompletableFuture<String>> futures = new ArrayList<>();
-
         for (HashRingNode replica : replicas) {
             if (replica.getNodeId().equals(selfNode.getNodeId())) {
                 continue; // Skip self
@@ -539,7 +600,6 @@ public class ZeroMQManager {
                     .anyMatch(n -> n.getNodeId().equals(replica.getNodeId()));
 
             if (isUp) {
-
                 CompletableFuture<String> future = sendPutReplica(replica.getNodeId(), key, jsonValue);
                 futures.add(future);
             } else {
@@ -548,6 +608,8 @@ public class ZeroMQManager {
                 if (surrogate != null) {
                     System.out.println("[ZMQ] Replica " + replica.getNodeId() + " is DOWN. Using surrogate " + surrogate.getNodeId());
                     sendHintedHandoff(surrogate.getNodeId(), replica.getNodeId(), key, jsonValue);
+                }else{
+                    System.err.println("[ZMQ] No surrogate found for DOWN replica " + replica.getNodeId() + ". Hinted handoff skipped for key=" + key);
                 }
             }
         }
@@ -576,22 +638,36 @@ public class ZeroMQManager {
     public HashRingNode findSurrogateNode(HashRingNode failedNode) {
         List<HashRingNode> upNodes = gossipManager.getUpNodes();
         if (upNodes.isEmpty()) {
+            System.err.println("[WARN] No UP nodes available for surrogate selection.");
             return null;
         }
 
+        // "White List" (Who is alive?)
         Set<String> upNodeIds = upNodes.stream()
                 .map(HashRingNode::getNodeId)
-                .collect(java.util.stream.Collectors.toSet());
+                .collect(Collectors.toSet());
 
-        HashRingNode candidate = hashRing.getNextHashRingNode(failedNode);
-        while (candidate != null) {
-            if (upNodeIds.contains(candidate.getNodeId())) {
-                return candidate;
-            }
-            candidate = hashRing.getNextHashRingNode(candidate);
+        // "Black List" (Nodes to skip)
+        // Start with ALL nodes known to the ring...
+        Set<String> nodesToSkip = hashRing.getAllNodes().stream()
+                .map(HashRingNode::getNodeId)
+                .collect(Collectors.toSet());
+
+        // ...Remove the UP nodes (leaving only the SUSPECT nodes in the set)
+        nodesToSkip.removeAll(upNodeIds);
+        // Also skip ourselves
+        nodesToSkip.add(selfNode.getNodeId());
+
+        // Search for the next node in the ring that is UP and not in the skip list
+        HashRingNode surrogate = hashRing.getNextNode(failedNode.getNodeId(), nodesToSkip);
+
+        if (surrogate == null) {
+            System.err.println("[WARN] Could not find surrogate for " + failedNode.getNodeId());
+        } else {
+            System.out.println("[ZMQ] Surrogate found: " + surrogate.getNodeId());
         }
 
-        return null;
+        return surrogate;
     }
 
     private void handleForwardPutResponse(String senderId, ZMsg msg) {
@@ -623,16 +699,32 @@ public class ZeroMQManager {
         }
     }
 
-    private void handleForwardGetResponse(String senderId, ZMsg msg) {
+    private void handleForwardGetResponse(String senderId, ZMsg msg) throws Exception {
         String requestId = msg.popString();
-        String value = msg.popString();
+
+        // HandleForwardGet returns serialized data or NOT_FOUND string
+        ZFrame responseFrame = msg.pop();
+
+        String value;
+
+        if (responseFrame.hasData() && "NOT_FOUND".equals(new String(responseFrame.getData(), StandardCharsets.UTF_8))) {
+            value = "NOT_FOUND"; // Handle the specific NOT_FOUND string flag
+        } else if (responseFrame.hasData()) {
+            // Convert the serialized CRDT/JSON data back to a usable JSON string
+            ShoppingList resultingList = ShoppingList.fromBinaryJson(responseFrame.getData());
+            value = resultingList.toJson();
+        } else {
+            value = null;
+        }
 
         PendingRequest req = pendingRequests.get(requestId);
         if (req != null) {
             if ("NOT_FOUND".equals(value)) {
                 req.future.completeExceptionally(new IOException("Key not found"));
+            } else if (value != null) {
+                req.future.complete(value); // Complete with the clean JSON string
             } else {
-                req.future.complete(value);
+                req.future.completeExceptionally(new IOException("Empty response"));
             }
             pendingRequests.remove(requestId);
         }
@@ -651,7 +743,7 @@ public class ZeroMQManager {
             return;
         }
 
-        
+
     }
 
     public void sendForwardGet(String targetNodeId, String key, CompletableFuture<String> future) {

@@ -29,3 +29,19 @@ tasks.test {
 application {
     mainClass.set("sdle.shopping_list.Main")
 }
+
+tasks.jar {
+    manifest {
+        attributes["Main-Class"] = "sdle.shopping_list.Main"
+    }
+
+    // crucial: prevents errors when multiple jars define the same file
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+
+    // Embed all dependencies
+    from(configurations.runtimeClasspath.get().map { if (it.isDirectory) it else zipTree(it) })
+
+    // Exclude signature files from dependencies (like RocksDB),
+    // otherwise java -jar will fail with "Invalid signature file digest"
+    exclude("META-INF/*.RSA", "META-INF/*.SF", "META-INF/*.DSA")
+}

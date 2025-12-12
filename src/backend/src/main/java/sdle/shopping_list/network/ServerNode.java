@@ -4,10 +4,12 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
-import java.util.List;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -36,6 +38,7 @@ public class ServerNode {
         this.gossipManager = new GossipManager(nodeInfo, db, clusterRing, seedNodes);
         this.zmqManager = new ZeroMQManager(nodeInfo, db, clusterRing, gossipManager);
         this.gossipManager.setZmqManager(zmqManager);
+        this.gossipManager.performStartupMaintenance(seedNodes);
     }
 
     /**
@@ -52,6 +55,8 @@ public class ServerNode {
 
         // GET endpoint retrieves shopping list CRDTs for clients
         server.createContext("/get", this::handleGet);
+
+        server.createContext("/debug/get", this::handleDebugGet);
 
         // Endpoint to get healthy nodes for clients to use as safe nodes
         server.createContext("/nodes/healthy", this::handleHealthyNodes);
@@ -292,6 +297,7 @@ public class ServerNode {
             
             if (isUp) {
                 try {
+                    System.out.println("[INFO] Forwarding GET for key=" + key + " to node=" + replica.getNodeId());
                     ForwardGetCommand cmd = new ForwardGetCommand(replica.getNodeId(), key);
                     zmqManager.submitCommand(cmd);
                     String response = cmd.getFuture().get(5, TimeUnit.SECONDS);
@@ -338,11 +344,22 @@ public class ServerNode {
 
     /**
      * Graceful shutdown
-     */
+    */
     public void shutdown() {
         System.out.println("[INFO] Shutting down node " + nodeInfo.getNodeId());
+        
+        // Stop accepting new logic
+        gossipManager.shutdown(); 
+        
+        // Dump held handoffs to neighbors
+        zmqManager.migrateStoredHandoffs();
+
+        // Say Goodbye
+        zmqManager.sendShutdownGossip();
+
+        // Cleanup
+        try { Thread.sleep(500); } catch (Exception e) {}
         zmqManager.shutdown();
-        gossipManager.shutdown();
         db.close();
     }
 
@@ -398,6 +415,120 @@ public class ServerNode {
         return nodeInfo;
     }
 
+    /**
+     * Debug handler: returns key hash, coordinator, replication list and
+     * performs GET
+     *
+     * NOTE: This handler is for debugging and development purposes only.
+     * It is not production-grade code and is intended to help verify correctness
+     * and cluster state during development.
+     */
+    private void handleDebugGet(HttpExchange exchange) throws IOException {
+        if (!exchange.getRequestMethod().equalsIgnoreCase("GET")) {
+            exchange.sendResponseHeaders(405, -1);
+            return;
+        }
+
+        String query = exchange.getRequestURI().getQuery();
+        String key = getQueryParam(query, "key");
+        if (key == null) {
+            exchange.sendResponseHeaders(400, -1);
+            return;
+        }
+        // 1. Identification
+        HashRingNode coordinator = clusterRing.getCoordinator(key);
+        List<HashRingNode> replicas = clusterRing.getPreferenceList(key);
+
+        // 2. Local Check
+        boolean iAmInPreferenceList = replicas.stream()
+                .anyMatch(r -> r.getNodeId().equals(nodeInfo.getNodeId()));
+
+        String value = null;
+        String sourceNode = null; // Debug info: who actually gave us the data?
+
+        if (iAmInPreferenceList) {
+            value = db.get(key);
+            sourceNode = "local (" + nodeInfo.getNodeId() + ")";
+        } else {
+            List<HashRingNode> upNodes = gossipManager.getUpNodes();
+            boolean valueFound = false;
+
+            // Loop through replicas (Coordinator is usually at index 0)
+            for (HashRingNode replica : replicas) {
+                boolean isUp = upNodes.stream()
+                        .anyMatch(n -> n.getNodeId().equals(replica.getNodeId()));
+
+                if (isUp) {
+                    try {
+                        System.out.println("[DEBUG] DebugGet: Trying to fetch from " + replica.getNodeId());
+                        ForwardGetCommand cmd = new ForwardGetCommand(replica.getNodeId(), key);
+                        zmqManager.submitCommand(cmd);
+                        // Wait for response
+                        value = cmd.getFuture().get(2, TimeUnit.SECONDS);
+                        valueFound = true;
+                        sourceNode = "remote (" + replica.getNodeId() + ")";
+                        break; // Success! We got the data.
+                    } catch (InterruptedException | ExecutionException | TimeoutException e) {
+                        System.err.println("[WARN] DebugGet: Failed to fetch from " + replica.getNodeId() + ". Trying next...");
+                        // Continue to next node in loop
+                    }
+                }
+            }
+
+            if (!valueFound) {
+                // If we iterated everyone and failed, then we return error
+                exchange.sendResponseHeaders(503, -1);
+                return;
+            }
+        }
+
+        // 4. Build JSON Response
+        String indent = "  ";
+        StringBuilder sb = new StringBuilder();
+        sb.append("{\n");
+        sb.append(indent).append("\"key\": \"").append(escapeJson(key)).append("\",\n");
+
+        // Add Source info (Useful for debugging!)
+        sb.append(indent).append("\"fetched_from\": \"").append(escapeJson(sourceNode)).append("\",\n");
+
+        sb.append(indent).append("\"coordinator\": ");
+        if (coordinator != null) {
+            sb.append("{\n");
+            sb.append(indent).append(indent).append("\"id\": \"").append(escapeJson(coordinator.getNodeId())).append("\",\n");
+            sb.append(indent).append(indent).append("\"host\": \"").append(escapeJson(coordinator.getNodeAddress())).append("\",\n");
+            sb.append(indent).append(indent).append("\"port\": ").append(coordinator.getNodePort()).append("\n");
+            sb.append(indent).append("},\n");
+        } else {
+            sb.append("null,\n");
+        }
+
+        sb.append(indent).append("\"replicas\": [\n");
+        boolean first = true;
+        for (HashRingNode r : replicas) {
+            if (coordinator != null && r.getNodeId().equals(coordinator.getNodeId())) {
+                continue;
+            }
+            if (!first) sb.append(",\n");
+            sb.append(indent).append(indent).append("{\n");
+            sb.append(indent).append(indent).append(indent).append("\"id\": \"").append(escapeJson(r.getNodeId())).append("\",\n");
+            sb.append(indent).append(indent).append(indent).append("\"host\": \"").append(escapeJson(r.getNodeAddress())).append("\",\n");
+            sb.append(indent).append(indent).append(indent).append("\"port\": ").append(r.getNodePort()).append("\n");
+            sb.append(indent).append(indent).append("}");
+            first = false;
+        }
+        sb.append("\n").append(indent).append("],\n");
+
+        sb.append(indent).append("\"value\": ");
+        if (value != null) {
+            String escapedValue = escapeJson(value);
+            sb.append("\"").append(escapedValue).append("\"");
+        } else {
+            sb.append("null");
+        }
+        sb.append("\n}");
+
+        sendResponse(exchange, sb.toString());
+    }
 
     // Small helper to escape quotes and backslashes for rudimentary JSON safety
     private String escapeJson(String s) {

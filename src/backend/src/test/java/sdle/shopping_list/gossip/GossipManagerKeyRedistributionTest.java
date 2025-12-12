@@ -40,7 +40,8 @@ class GossipManagerKeyRedistributionTest {
         hashRing.setReplicationFactor(3);
         
         selfNode = new HashRingNode("node1", "localhost", 8080, 150, 1);
-        hashRing.addNode(selfNode);
+        List<HashRingNode> initialNodes = new ArrayList<>(List.of(selfNode));
+        hashRing.updateNodes(initialNodes);
     }
 
     @AfterEach
@@ -124,7 +125,8 @@ class GossipManagerKeyRedistributionTest {
         HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 150, 1);
         
         List<HashRingNode> seedNodes = List.of(node2);
-        hashRing.addNode(node2);
+        List<HashRingNode> initialNodes = new ArrayList<>(List.of(selfNode, node2));
+        hashRing.updateNodes(initialNodes);
         gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
         
         // Add a key
@@ -172,7 +174,8 @@ class GossipManagerKeyRedistributionTest {
         HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 150, 1);
         
         List<HashRingNode> seedNodes = List.of(node2);
-        hashRing.addNode(node2);
+        List<HashRingNode> initialNodes = new ArrayList<>(List.of(selfNode, node2));
+        hashRing.updateNodes(initialNodes);
         gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
         
         // Add multiple keys
@@ -224,8 +227,8 @@ class GossipManagerKeyRedistributionTest {
         HashRingNode node3 = new HashRingNode("node3", "localhost", 8082, 150, 1);
         
         List<HashRingNode> seedNodes = List.of(node2, node3);
-        hashRing.addNode(node2);
-        hashRing.addNode(node3);
+        List<HashRingNode> initialNodes = new ArrayList<>(List.of(selfNode, node2, node3));
+        hashRing.updateNodes(initialNodes);
         gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
         
         // Add keys - some will be affected by new node, some won't
@@ -319,7 +322,8 @@ class GossipManagerKeyRedistributionTest {
         HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 150, 1);
         
         List<HashRingNode> seedNodes = List.of(node2);
-        hashRing.addNode(node2);
+        List<HashRingNode> initialNodes = new ArrayList<>(List.of(selfNode, node2));
+        hashRing.updateNodes(initialNodes);
         gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
         
         // Add keys that hash to different positions
