@@ -50,6 +50,7 @@ public class HashRing {
 
 
     public void syncRingWithMembership(Map<String, MembershipEntry> membershipTable) {
+        System.out.println("[HASHRING] Syncing with membership table... Total members: " + membershipTable.size());
         List<HashRingNode> upNodes = membershipTable.values().stream()
                 .filter(e -> e.getState() == MembershipState.UP || e.getState() == MembershipState.SUSPECT)
                 .map(MembershipEntry::getNode)
@@ -59,6 +60,7 @@ public class HashRing {
         List<HashRingNode> newNodeList = new ArrayList<>(upNodes);
         for (HashRingNode node : upNodes) {
             MembershipEntry entry = membershipTable.get(node.getNodeId());
+            System.out.println(entry);
             List<Integer> nodeHashes = entry.getHashes();
             for (int hash : nodeHashes) {
                 newRing.put(hash, node);

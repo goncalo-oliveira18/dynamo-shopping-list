@@ -113,8 +113,20 @@ public class GossipManager {
 
             MembershipEntry existing = membershipTable.get(nodeId);
 
-            if(!incoming.getHashes().isEmpty() && existing.getHashes().isEmpty()){
-                existing.setHashes(incoming.getHashes());
+            //logic to see which hashes to pick
+            List<Integer> hashes = new ArrayList<>();
+            if(existing != null) {
+                if(incoming.isNewerThan(existing)){
+                    hashes = incoming.getHashes();
+                } else {
+                    if(incoming.getHashes().isEmpty()){
+                        hashes = existing.getHashes();
+                    } else {
+                        hashes = incoming.getHashes();
+                    }
+                }
+            } else{
+                hashes = incoming.getHashes();
             }
 
             if (existing == null || incoming.isNewerThan(existing) || incoming.getState() == MembershipState.LEAVING) {
@@ -154,6 +166,8 @@ public class GossipManager {
                     //  to avoid marking the node that contacted us as UP
                     else updateMembershipState(incoming, MembershipState.DOWN);
                 }
+                incoming.setHashes(hashes);
+
                 membershipTable.put(nodeId, incoming);
 
                 if (GOSSIP_VERBOSE) {
@@ -165,6 +179,9 @@ public class GossipManager {
                 if (isRecoveredNode) {
                     recoveredNodes.add(nodeId);
                 }
+            }else{
+                existing.setHashes(hashes);
+                membershipTable.put(nodeId, existing);
             }
         }
 

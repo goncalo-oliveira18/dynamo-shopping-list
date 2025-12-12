@@ -41,7 +41,7 @@ public class Main {
 
         // If not a seed, create a new node definition
         if (selfNode == null) {
-            selfNode = new HashRingNode(nodeId, "127.0.0.1", port, 150, 1);
+            selfNode = new HashRingNode(nodeId, "127.0.0.1", port, 5, 1);
         }
 
         // data_<nodeId> as dir used by rocksdb
