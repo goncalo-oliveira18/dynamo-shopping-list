@@ -7,6 +7,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -17,6 +18,8 @@ import com.sun.net.httpserver.HttpServer;
 import sdle.shopping_list.CRDT.ShoppingList;
 import sdle.shopping_list.database.DatabaseManager;
 import sdle.shopping_list.gossip.GossipManager;
+import sdle.shopping_list.gossip.MembershipEntry;
+import sdle.shopping_list.gossip.MembershipState;
 import sdle.shopping_list.hashring.HashRing;
 import sdle.shopping_list.hashring.HashRingNode;
 import sdle.shopping_list.network.command.ForwardGetCommand;
@@ -27,18 +30,71 @@ public class ServerNode {
 
     private final HashRingNode nodeInfo;
     private final DatabaseManager db;
-    private final HashRing clusterRing;
+    private HashRing clusterRing;
+    private Map<String, MembershipEntry> membershipTable;
     private final GossipManager gossipManager;
     private final ZeroMQManager zmqManager;
 
-    public ServerNode(HashRingNode nodeInfo, String dbPath, HashRing clusterRing, List<HashRingNode> seedNodes) {
+    public ServerNode(HashRingNode nodeInfo, String dbPath, List<HashRingNode> seedNodes) {
         this.nodeInfo = nodeInfo;
         this.db = new DatabaseManager(dbPath);
-        this.clusterRing = clusterRing;
-        this.gossipManager = new GossipManager(nodeInfo, db, clusterRing, seedNodes);
+        this.initializeClusterRingAndMembership(seedNodes);
+        this.gossipManager = new GossipManager(nodeInfo, db, clusterRing, membershipTable);
         this.zmqManager = new ZeroMQManager(nodeInfo, db, clusterRing, gossipManager);
         this.gossipManager.setZmqManager(zmqManager);
         this.gossipManager.performStartupMaintenance(seedNodes);
+    }
+
+    /**
+     * Initializes the cluster hash ring and membership table.
+     */
+    private void initializeClusterRingAndMembership(List<HashRingNode> seedNodes) {
+        this.membershipTable = new java.util.concurrent.ConcurrentHashMap<>();
+        this.clusterRing = new HashRing();
+        Map<String,String> storedMembershipTable = db.listMembership();
+        for (Map.Entry<String, String> entry : storedMembershipTable.entrySet()) {
+            String nodeId = entry.getKey();
+            String json = entry.getValue();
+            MembershipEntry membershipEntry = MembershipEntry.fromJson(json);
+            if (membershipEntry.getState() != MembershipState.DOWN && membershipEntry.getState() != MembershipState.LEAVING) {
+               if(membershipEntry.getNode().getNodeId().equals(nodeInfo.getNodeId())){
+                    membershipEntry.setHeartbeat(0);
+                    membershipTable.put(nodeId, membershipEntry );
+
+               }else if(seedNodes.contains(membershipEntry.getNode())){
+                    membershipEntry.setHeartbeat(0);
+                    membershipEntry.setState(MembershipState.UP);
+                    membershipTable.put(nodeId, membershipEntry );
+               }else{
+                    membershipEntry.setHeartbeat(0);
+                    // we need to contact it to get latest state
+                    membershipEntry.setState(MembershipState.LOADED_FROM_DB);
+                    membershipTable.put(nodeId, membershipEntry );
+               }
+            }
+        }
+        if(!membershipTable.containsKey(nodeInfo.getNodeId())){
+            MembershipEntry selfEntry = new MembershipEntry(nodeInfo, MembershipState.UP, 0, clusterRing.generateNodeHashes(nodeInfo));
+            membershipTable.put(nodeInfo.getNodeId(), selfEntry);
+        }
+        for (HashRingNode seed : seedNodes) {
+            if (!membershipTable.containsKey(seed.getNodeId())) {
+
+                MembershipEntry entry = new MembershipEntry(seed, MembershipState.LOADED_FROM_DB, 0, new ArrayList<>());
+                membershipTable.put(seed.getNodeId(), entry);
+            }
+        }
+        persistMembership();
+        clusterRing.syncRingWithMembership(membershipTable);
+
+    }
+    /**
+     * Persist current membership state to database.
+     */
+    private void persistMembership() {
+        for (Map.Entry<String, MembershipEntry> entry : membershipTable.entrySet()) {
+            db.putMembership(entry.getKey(), entry.getValue().toJson());
+        }
     }
 
     /**

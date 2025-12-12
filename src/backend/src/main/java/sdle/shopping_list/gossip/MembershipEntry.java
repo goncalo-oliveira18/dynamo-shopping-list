@@ -7,6 +7,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.smile.databind.SmileMapper;
 import sdle.shopping_list.hashring.HashRingNode;
 
+import java.util.List;
+
 /**
  * Represents a node's membership information including its state and heartbeat.
  */
@@ -21,13 +23,16 @@ public class MembershipEntry {
     private long lastUpdated; // System timestamp for local tracking
     @JsonProperty("failureCount")
     private int failureCount = 0; // Count of consecutive failures
+    @JsonProperty("hashes")
+    private List<Integer> hashes;
 
     @JsonCreator
-    public MembershipEntry(@JsonProperty("node") HashRingNode node,@JsonProperty("state") MembershipState state,@JsonProperty("heartbeat") long heartbeat) {
+    public MembershipEntry(@JsonProperty("node") HashRingNode node,@JsonProperty("state") MembershipState state,@JsonProperty("heartbeat") long heartbeat, @JsonProperty("hashes") List<Integer> hashes) {
         this.node = node;
         this.state = state;
         this.heartbeat = heartbeat;
         this.lastUpdated = System.currentTimeMillis();
+        this.hashes = hashes;
     }
 
     // Getters and setters
@@ -42,6 +47,9 @@ public class MembershipEntry {
     
     public long getLastUpdated() { return lastUpdated; }
     public void setLastUpdated(long lastUpdated) { this.lastUpdated = lastUpdated; }
+
+    public List<Integer> getHashes() { return hashes; }
+    public void setHashes(List<Integer> hashes) { this.hashes = hashes; }
 
     public int getFailureCount() { return failureCount; }
     public void incrementFailure() { failureCount++; }

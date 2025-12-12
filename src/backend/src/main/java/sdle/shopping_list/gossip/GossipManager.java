@@ -23,19 +23,19 @@ public class GossipManager {
 
     private final HashRingNode selfNode;
     private final DatabaseManager db;
+    private ZeroMQManager zmqManager; // Add this field
     private final HashRing hashRing;
     private final Map<String, MembershipEntry> membershipTable;
-    private ZeroMQManager zmqManager; // Add this field
+
 
     private static final int GOSSIP_FANOUT = 3; // Number of nodes to gossip with each round
     private static final boolean GOSSIP_VERBOSE = false; // Enable verbose logging
 
-    public GossipManager(HashRingNode selfNode, DatabaseManager db, HashRing hashRing, List<HashRingNode> seedNodes) {
+    public GossipManager(HashRingNode selfNode, DatabaseManager db, HashRing hashRing, Map<String, MembershipEntry>  membershipTable) {
         this.selfNode = selfNode;
         this.db = db;
         this.hashRing = hashRing;
-        this.membershipTable = new ConcurrentHashMap<>();
-        initializeMembership(seedNodes);
+        this.membershipTable = membershipTable;
     }
 
     /**
@@ -44,71 +44,6 @@ public class GossipManager {
      */
     public void setZmqManager(ZeroMQManager zmqManager) {
         this.zmqManager = zmqManager;
-    }
-
-    /**
-     * Initialize membership table on startup: - Load existing entries from DB
-     * as SUSPECT - Add seed nodes as UP (excluding self if seed node) - Add
-     * self as UP
-     */
-    private void initializeMembership(List<HashRingNode> seedNodes) {
-        // Add self as UP
-        MembershipEntry selfEntry = new MembershipEntry(selfNode, MembershipState.UP, 0);
-        membershipTable.put(selfNode.getNodeId(), selfEntry);
-
-        // Load existing membership from database (mark as SUSPECT)
-        Map<String, String> storedMembers = db.listMembership();
-        for (Map.Entry<String, String> entry : storedMembers.entrySet()) {
-            // Skip seed nodes and self
-            boolean isSeed = seedNodes.stream()
-                    .anyMatch(seed -> seed.getNodeId().equals(entry.getKey()));
-            boolean isSelf = entry.getKey().equals(selfNode.getNodeId());
-            if (isSeed || isSelf) {
-                continue;
-            }
-
-            if (GOSSIP_VERBOSE) {
-                System.out.println("[GOSSIP] Loading membership from DB: " + entry.getKey());
-            }
-            try {
-                MembershipEntry memberEntry = MembershipEntry.fromJson(entry.getValue());
-
-                // Ignore DOWN or LEAVING nodes from DB
-                if (memberEntry.getState() == MembershipState.DOWN
-                        || memberEntry.getState() == MembershipState.LEAVING) {
-                    continue;
-                }
-                memberEntry.setState(MembershipState.LOADED_FROM_DB);
-                memberEntry.setHeartbeat(0);
-                membershipTable.put(entry.getKey(), memberEntry);
-
-                if (GOSSIP_VERBOSE) {
-                    System.out.println("[GOSSIP] Loaded from DB as LOADED_FROM_DB: " + entry.getKey());
-                }
-            } catch (Exception e) {
-                System.err.println("[GOSSIP] Failed to parse membership entry for " + entry.getKey());
-            }
-        }
-
-        // Add seed nodes as UP (overriding any SUSPECT state, but excluding self)
-        for (HashRingNode seed : seedNodes) {
-            if (seed.getNodeId().equals(selfNode.getNodeId())) {
-                continue;
-            }
-            // Always overwrite any previous entry for seed node
-            MembershipEntry existing = membershipTable.get(seed.getNodeId());
-            long hb = existing != null ? existing.getHeartbeat() : 0;
-            MembershipEntry seedEntry = new MembershipEntry(seed, MembershipState.UP, hb);
-            membershipTable.put(seed.getNodeId(), seedEntry);
-            if (GOSSIP_VERBOSE) {
-                System.out.println("[GOSSIP] Added seed node as UP: " + seed.getNodeId());
-            }
-        }
-        // Persist initial state
-        persistMembership();
-        if (GOSSIP_VERBOSE) {
-            System.out.println("[GOSSIP] Initialized with " + membershipTable.size() + " members");
-        }
     }
 
     /**
@@ -177,6 +112,10 @@ public class GossipManager {
             String nodeId = incoming.getNode().getNodeId();
 
             MembershipEntry existing = membershipTable.get(nodeId);
+
+            if(!incoming.getHashes().isEmpty() && existing.getHashes().isEmpty()){
+                existing.setHashes(incoming.getHashes());
+            }
 
             if (existing == null || incoming.isNewerThan(existing) || incoming.getState() == MembershipState.LEAVING) {
 
@@ -260,7 +199,7 @@ public class GossipManager {
 
         // 2. UPDATE: Apply the changes to the live ring
         // (This updates the internal TreeMap of 'this.hashRing')
-        updateHashRing();
+        hashRing.syncRingWithMembership(membershipTable);
         persistMembership();
 
         // 3. ASYNC REBALANCE: Calculate diffs and sync
@@ -354,26 +293,9 @@ public class GossipManager {
     /**
      * Update HashRing with current UP and SUSPECT nodes only.
      */
-    private void updateHashRing() {
-        List<HashRingNode> upNodes = membershipTable.values().stream()
-                .filter(e -> e.getState() == MembershipState.UP || e.getState() == MembershipState.SUSPECT)
-                .map(MembershipEntry::getNode)
-                .collect(Collectors.toList());
 
-        hashRing.updateNodes(upNodes);
-        if (GOSSIP_VERBOSE) {
-            System.out.println("[GOSSIP] HashRing updated with " + upNodes.size() + " UP nodes");
-        }
-    }
 
-    /**
-     * Persist current membership state to database.
-     */
-    private void persistMembership() {
-        for (Map.Entry<String, MembershipEntry> entry : membershipTable.entrySet()) {
-            db.putMembership(entry.getKey(), entry.getValue().toJson());
-        }
-    }
+
 
     /**
      * Update a single membership entry in both the database and the membership
@@ -442,7 +364,7 @@ public class GossipManager {
                 updateMembershipState(entry, MembershipState.UP);
                 entry.resetFailure();
                 if (previousState != MembershipState.SUSPECT) {
-                    updateHashRing();
+                    hashRing.syncRingWithMembership(membershipTable);
                 }
                 persistMembership();
 
@@ -494,14 +416,14 @@ public class GossipManager {
             if (GOSSIP_VERBOSE) {
                 System.out.println("[GOSSIP] Marked node as DOWN: " + nodeId);
             }
-            updateHashRing();
+            hashRing.syncRingWithMembership(membershipTable);
             persistMembership();
         } else if (entry.getState() == MembershipState.LOADED_FROM_DB && entry.getFailureCount() >= 3) {
             updateMembershipState(entry, MembershipState.DOWN);
             if (GOSSIP_VERBOSE) {
                 System.out.println("[GOSSIP] Marked node as DOWN from LOADED_FROM_DB: " + nodeId);
             }
-            updateHashRing();
+            hashRing.syncRingWithMembership(membershipTable);
             persistMembership();
         }
     }
@@ -520,5 +442,13 @@ public class GossipManager {
 
         Collections.shuffle(candidates);
         return candidates.stream().limit(GOSSIP_FANOUT).collect(Collectors.toList());
+    }
+    /**
+     * Persist current membership state to database.
+     */
+    private void persistMembership() {
+        for (Map.Entry<String, MembershipEntry> entry : membershipTable.entrySet()) {
+            db.putMembership(entry.getKey(), entry.getValue().toJson());
+        }
     }
 }
