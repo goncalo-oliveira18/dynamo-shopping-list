@@ -296,7 +296,7 @@ public class GossipManager {
             System.out.println("[GOSSIP] Starting graceful shutdown...");
         }
 
-        // 1. Mark self as DOWN
+        // Mark self as DOWN
         MembershipEntry selfEntry = membershipTable.get(selfNode.getNodeId());
         if (selfEntry != null) {
             // Increment heartbeat to ensure this "LEAVING" message overrides any recent "UP" messages

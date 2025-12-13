@@ -112,6 +112,9 @@ public class ServerNode {
         // Endpoint to get healthy nodes for clients to use as safe nodes
         server.createContext("/nodes/healthy", this::handleHealthyNodes);
 
+        // Explicit shutdown endpoint
+        server.createContext("/shutdown", this::handleShutdown);
+
         // Start the HTTP server in a background thread
         new Thread(server::start).start();
 
@@ -391,6 +394,41 @@ public class ServerNode {
         // Gather responses, merge with CRDT logic, perform read repair
         
         return localValue;
+    }
+
+    /**
+     * Handles explicit node removal (Dynamo "Permanent Departure").
+     */
+    private void handleShutdown(HttpExchange exchange) throws IOException {
+        // (Only allow POST)
+        if (!exchange.getRequestMethod().equalsIgnoreCase("POST")) {
+            exchange.sendResponseHeaders(405, -1); // Method Not Allowed
+            return;
+        }
+
+        System.out.println("[ADMIN] Received manual shutdown command.");
+
+        String response = "Node is initiating graceful shutdown...";
+        sendResponse(exchange, response);
+        
+        // Stop the HTTP server to reject new incoming client requests
+        exchange.getHttpContext().getServer().stop(1);
+
+        // Trigger the shutdown logic in a separate thread
+        // to allow the current HTTP thread to finish cleanly.
+        new Thread(() -> {
+            try {
+                // Give the HTTP response a moment to flush to the network
+                Thread.sleep(100); 
+                
+                this.shutdown();
+                
+                System.out.println("[INFO] Node shutdown complete. Exiting process.");
+                System.exit(0);
+            } catch (InterruptedException e) {
+                e.printStackTrace();
+            }
+        }).start();
     }
 
     /**
