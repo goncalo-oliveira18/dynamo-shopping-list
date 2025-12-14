@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -300,21 +301,25 @@ public class ServerNode {
 
     /**
      * Handles client GET requests.
+     * * Strategy: Read One (R=1) + Async Read Repair (Eventual Consistency).
      *
      * Current behaviour:
-     * 1. If this node is in the preference list for the requested key:
-     *    - Performs a quorum read locally (currently just returns local value).
-     *    - Returns 404 if key is not found.
-     * 2. If this node is NOT in the preference list:
-     *    - Forwards the GET to a node in the preference list via ZeroMQ (ForwardGetCommand).
-     *    - Priority order: coordinator first (if UP), then other replicas in preference list.
-     *    - Waits up to 5 seconds for each forwarding attempt.
-     *    - If a replica times out or fails, tries the next replica in the list.
-     *    - Returns 503 (service unavailable) if all replicas fail.
+     * 1. Response Phase (Prioritizing High Availability & Low Latency):
+     * - If this node is in the preference list: Reads the local value immediately.
+     * - If this node is NOT in the preference list (Proxy): Forwards the GET to the 
+     * first available UP replica in the preference list via ZeroMQ.
+     * - Returns the value to the client immediately without waiting for other replicas.
+     * - Returns 404 if the key is not found, or 503 if no replicas are reachable.
+     * * 2. Repair Phase (Background / Fire-and-Forget):
+     * - After responding to the client, triggers an asynchronous Read Repair task.
+     * - Contacts all UP replicas in the preference list to fetch their versions.
+     * - Merges all versions using CRDT logic.
+     * - If inconsistencies are found, updates the local database and sends the 
+     * merged result back to outdated replicas.
      *
-     * Key insight: Any node in the preference list can serve the read, not just the coordinator.
-     * The coordinator is simply the preferred first choice for forwarding.
-     *
+     * Key insight: Any node can serve as the Coordinator. We prioritize returning *some* version
+     * of the data quickly (AP design) and rely on the background repair process to ensure
+     * that all replicas eventually converge to the same state.
      */
     private void handleGet(HttpExchange exchange) throws IOException {
         addCorsHeaders(exchange);
@@ -343,52 +348,144 @@ public class ServerNode {
         boolean iAmInPreferenceList = preferenceList.stream()
                 .anyMatch(r -> r.getNodeId().equals(nodeInfo.getNodeId()));
 
+        // Read phase (R=1) - High Availability
+        // Returning data to the client as fast as possible is the priority
+        String valueToReturn = null;
         if (iAmInPreferenceList) {
-            // I can handle this read directly - gather versions and merge
-            String response = performQuorumRead(key, preferenceList);
-            if (response != null) {
-                sendResponse(exchange, response);
-            } else {
-                exchange.sendResponseHeaders(404, -1);
-            }
-            return;
-        }
-
-        List<HashRingNode> upNodes = gossipManager.getUpNodes();
-
-        // I'm not in preference list - forward to nodes that are
-        // Try coordinator first (preferenceList[0]) (if UP), then fall back to other replicas
-        for (HashRingNode replica : preferenceList) {
-            boolean isUp = upNodes.stream()
-                    .anyMatch(n -> n.getNodeId().equals(replica.getNodeId()));
-
-            if (isUp) {
-                try {
-                    System.out.println("[INFO] Forwarding GET for key=" + key + " to node=" + replica.getNodeId());
-                    ForwardGetCommand cmd = new ForwardGetCommand(replica.getNodeId(), key);
-                    zmqManager.submitCommand(cmd);
-                    String response = cmd.getFuture().get(5, TimeUnit.SECONDS);
-                    sendResponse(exchange, response);
-                    return;
-                } catch (Exception e) {
-                    System.err.println("[WARN] Node " + replica.getNodeId() + " failed: " + e.getMessage());
-                    // Continue to next node in preference list
+            // I can handle this read directly - return local value
+            valueToReturn = db.get(key);
+        } else {
+            // I'm not in preference list - forward to nodes that are
+            // Try coordinator first (preferenceList[0]) (if UP), then fall back to other replicas
+            List<HashRingNode> upNodes = gossipManager.getUpNodes();
+            for (HashRingNode replica : preferenceList) {
+                boolean isUp = upNodes.stream().anyMatch(n -> n.getNodeId().equals(replica.getNodeId()));
+                if (isUp) {
+                    try {
+                        ForwardGetCommand cmd = new ForwardGetCommand(replica.getNodeId(), key);
+                        zmqManager.submitCommand(cmd);
+                        // Wait for response (BLOCKING for the client, but fast)
+                        valueToReturn = cmd.getFuture().get(2, TimeUnit.SECONDS);
+                        break;
+                    } catch (Exception e) {
+                        System.err.println("[WARN] Proxy GET failed for node " + replica.getNodeId());
+                    }
                 }
             }
+            if (valueToReturn == null) {
+                // All nodes in preference list failed
+                exchange.sendResponseHeaders(503, -1);
+                return;
+            }
         }
 
-        // All nodes in preference list failed
-        exchange.sendResponseHeaders(503, -1);
+        if (valueToReturn != null && !valueToReturn.equals("NOT_FOUND")) {
+            sendResponse(exchange, valueToReturn);
+        } else {
+            exchange.sendResponseHeaders(404, -1);
+        }
+
+        // Repair phase (Background / Fire-and-Forget)
+        // This ensures Eventual Consistency without slowing down the client.
+        if (valueToReturn != null) {
+            final String referenceValue = valueToReturn;
+            // Run asynchronously so we don't block the HTTP thread
+            CompletableFuture.runAsync(() -> {
+                triggerReadRepair(key, referenceValue, preferenceList);
+            });
+        }
     }
 
     /**
-     * Performs a quorum read by gathering versions from replicas and merging
-     * them.
+     * Contacts all UP replicas, merges their versions, and updates ONLY the
+     * nodes that are out of sync.
      */
-    private String performQuorumRead(String key, List<HashRingNode> preferenceList) {
-        System.out.println("[INFO] Performing quorum read for key=" + key);
-        String localValue = db.get(key);
-        return localValue;
+    private void triggerReadRepair(String key, String localJson, List<HashRingNode> preferenceList) {
+        List<HashRingNode> upNodes = gossipManager.getUpNodes();
+
+        try {
+            // Initialize the "Master" list
+            ShoppingList mergedList = ShoppingList.fromJson(localJson);
+
+            // Map to track what each node currently has
+            // Key: NodeId, Value: The JSON string they returned (or "NOT_FOUND")
+            Map<String, String> nodeVersions = new java.util.HashMap<>();
+
+            // If I am a replica, record my own version
+            if (preferenceList.stream().anyMatch(r -> r.getNodeId().equals(nodeInfo.getNodeId()))) {
+                nodeVersions.put(nodeInfo.getNodeId(), localJson);
+            }
+
+            // Gather versions from all OTHER replicas
+            for (HashRingNode replica : preferenceList) {
+                String nodeId = replica.getNodeId();
+                if (nodeId.equals(nodeInfo.getNodeId())) {
+                    continue;
+                }
+
+                boolean isUp = upNodes.stream().anyMatch(n -> n.getNodeId().equals(nodeId));
+                if (!isUp) {
+                    continue;
+                }
+
+                try {
+                    ForwardGetCommand cmd = new ForwardGetCommand(nodeId, key);
+                    zmqManager.submitCommand(cmd);
+                    String remoteJson = cmd.getFuture().get(1, TimeUnit.SECONDS); // 1s timeout
+
+                    if (remoteJson != null && !remoteJson.equals("NOT_FOUND")) {
+                        nodeVersions.put(nodeId, remoteJson);
+                        ShoppingList remoteList = ShoppingList.fromJson(remoteJson);
+                        mergedList.merge(remoteList);
+                    } else {
+                        nodeVersions.put(nodeId, "NOT_FOUND");
+                    }
+                } catch (Exception e) {
+                    // Node timed out or failed, skip it for this repair cycle
+                }
+            }
+
+            // Calculate the final "Truth"
+            String fixedJson = mergedList.toJson();
+
+            // Selective Update: Only send to nodes that don't have this exact state
+            for (HashRingNode replica : preferenceList) {
+                String nodeId = replica.getNodeId();
+                String knownVersion = nodeVersions.get(nodeId);
+
+                // If we didn't get a response from them (not in map), we can't repair them safely
+                // (or maybe they are down). Skip.
+                if (knownVersion == null && !nodeId.equals(nodeInfo.getNodeId())) {
+                    continue;
+                }
+
+                // Check if they need repair
+                // We repair if:
+                // a) They said "NOT_FOUND" but we have data
+                // b) Their JSON string is physically different from the merged result
+                boolean needsRepair = "NOT_FOUND".equals(knownVersion) || !fixedJson.equals(knownVersion);
+
+                if (needsRepair) {
+                    if (nodeId.equals(nodeInfo.getNodeId())) {
+                        // Repair Myself
+                        System.out.println("[INFO] Read Repair: Updating SELF for key=" + key);
+                        synchronized (localWriteLock) {
+                            db.put(key, fixedJson);
+                        }
+                    } else {
+                        // Repair Remote
+                        boolean isUp = upNodes.stream().anyMatch(n -> n.getNodeId().equals(nodeId));
+                        if (isUp) {
+                            System.out.println("[INFO] Read Repair: Sending fix to " + nodeId + " for key=" + key);
+                            zmqManager.sendPutReplica(nodeId, key, fixedJson);
+                        }
+                    }
+                }
+            }
+
+        } catch (Exception e) {
+            System.err.println("[WARN] Read Repair failed: " + e.getMessage());
+        }
     }
 
     /**
