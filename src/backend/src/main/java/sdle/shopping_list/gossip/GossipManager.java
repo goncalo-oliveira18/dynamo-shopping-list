@@ -8,6 +8,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 import sdle.shopping_list.database.DatabaseManager;
@@ -25,12 +28,12 @@ public class GossipManager {
     private ZeroMQManager zmqManager;
     private final HashRing hashRing;
     private final Map<String, MembershipEntry> membershipTable;
-
+    private final ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(1);
 
     private static final int GOSSIP_FANOUT = 3; // Number of nodes to gossip with each round
     private static final boolean GOSSIP_VERBOSE = false; // Enable verbose logging
 
-    public GossipManager(HashRingNode selfNode, DatabaseManager db, HashRing hashRing, Map<String, MembershipEntry>  membershipTable) {
+    public GossipManager(HashRingNode selfNode, DatabaseManager db, HashRing hashRing, Map<String, MembershipEntry> membershipTable) {
         this.selfNode = selfNode;
         this.db = db;
         this.hashRing = hashRing;
@@ -65,7 +68,6 @@ public class GossipManager {
         return new GossipMessage(new ArrayList<>(membershipTable.values()));
     }
 
-
     /**
      * Merge incoming gossip with local membership table.
      */
@@ -95,10 +97,10 @@ public class GossipManager {
                 // isRecoveredNode: flag that triggers hinted handoff restoration check
                 // Used when a node transitions from SUSPECT
                 // or LOADED_FROM_DB to UP (to handle when a node comes back online after failure and had hinted handoffs stored)
-                boolean isRecoveredNode = existing != null 
-                        && ((existing.getState() == MembershipState.SUSPECT 
+                boolean isRecoveredNode = existing != null
+                        && ((existing.getState() == MembershipState.SUSPECT
                         && incoming.getState() == MembershipState.UP)
-                        || (existing.getState() == MembershipState.LOADED_FROM_DB 
+                        || (existing.getState() == MembershipState.LOADED_FROM_DB
                         && incoming.getState() == MembershipState.UP));
 
                 boolean isNewDownNode = (existing != null
@@ -114,20 +116,23 @@ public class GossipManager {
                 if (nodeId.equals(selfNode.getNodeId()) || nodeId.equals(sourceNodeId)) {
                     // Make sure we never demote ourselves
                     // And source node is UP if (it just gossiped with us), if not LEAVING
-                    if(incoming.getState() != MembershipState.LEAVING) {
+                    if (incoming.getState() != MembershipState.LEAVING) {
                         updateMembershipState(incoming, MembershipState.UP);
                         // Preserve our existing hashes
                         if (nodeId.equals(selfNode.getNodeId()) && existing != null) {
                             incoming.setHashes(existing.getHashes());
                         }
-                    }
-                    // If the node that contacted us is LEAVING, mark it as DOWN
+                    } // If the node that contacted us is LEAVING, mark it as DOWN
                     // We need the difference between LEAVING and DOWN when merging gossip
                     //  to avoid marking the node that contacted us as UP
-                    else updateMembershipState(incoming, MembershipState.DOWN);
+                    else {
+                        updateMembershipState(incoming, MembershipState.DOWN);
+                    }
                 }
-                if(!nodeId.equals(selfNode.getNodeId()) && (existing == null || existing.getHashes() == null || !existing.getHashes().equals(incoming.getHashes()))){
-                    if(GOSSIP_VERBOSE) System.out.println("[GOSSIP] Updating hashes for node " + nodeId);
+                if (!nodeId.equals(selfNode.getNodeId()) && (existing == null || existing.getHashes() == null || !existing.getHashes().equals(incoming.getHashes()))) {
+                    if (GOSSIP_VERBOSE) {
+                        System.out.println("[GOSSIP] Updating hashes for node " + nodeId);
+                    }
                     // Hashes changed, need to update ring
                     ringChanged = true;
                 }
@@ -150,7 +155,7 @@ public class GossipManager {
             // Handle key redistribution for newly added UP nodes or nodes going DOWN
             handleTopologyChange();
         }
-        
+
         // Handle hinted handoff restoration for recovered nodes (SUSPECT -> UP)
         if (!recoveredNodes.isEmpty()) {
             handleRecoveredNodes(recoveredNodes);
@@ -158,8 +163,8 @@ public class GossipManager {
     }
 
     /**
-     * Handle hinted handoff restoration when nodes recover from SUSPECT to UP state.
-     * This sends all stored hinted handoffs back to the recovered nodes.
+     * Handle hinted handoff restoration when nodes recover from SUSPECT to UP
+     * state. This sends all stored hinted handoffs back to the recovered nodes.
      */
     private void handleRecoveredNodes(Set<String> recoveredNodeIds) throws Exception {
         for (String nodeId : recoveredNodeIds) {
@@ -168,8 +173,8 @@ public class GossipManager {
     }
 
     /**
-     * Handles any topology change (Join, Leave, Failure).
-     * Calculates the difference between Old and New rings to minimize traffic.
+     * Handles any topology change (Join, Leave, Failure). Calculates the
+     * difference between Old and New rings to minimize traffic.
      */
     private synchronized void handleTopologyChange() {
         // 1. SNAPSHOT: Capture the state of the ring BEFORE the update
@@ -189,14 +194,15 @@ public class GossipManager {
                 List<HashRingNode> oldPrefList = oldRing.getPreferenceList(key);
                 List<HashRingNode> newPrefList = hashRing.getPreferenceList(key);
 
-                if (newPrefList.isEmpty()) continue;
+                if (newPrefList.isEmpty()) {
+                    continue;
+                }
                 HashRingNode newCoordinator = newPrefList.get(0);
 
                 // --- RESPONSIBILITY CHECK (The "First Survivor" Rule) ---
                 // We cannot rely on the New Coordinator because they might be a newly joined node
                 // Instead, the First UP node from the OLD preference list is responsible
                 // for copying data to the new nodes.
-
                 boolean amIResponsible = false;
 
                 // 1. If Old List is empty (Cluster startup), no one is responsible
@@ -231,8 +237,8 @@ public class GossipManager {
                 // Which nodes are in the New List but were NOT in the Old List?
                 // These are the only ones that need the data.
                 Set<String> oldNodeIds = oldPrefList.stream()
-                    .map(HashRingNode::getNodeId)
-                    .collect(Collectors.toSet());
+                        .map(HashRingNode::getNodeId)
+                        .collect(Collectors.toSet());
 
                 List<HashRingNode> targetNodes = new ArrayList<>();
                 for (HashRingNode node : newPrefList) {
@@ -247,7 +253,9 @@ public class GossipManager {
                     String value = db.get(key);
                     for (HashRingNode target : targetNodes) {
                         // Skip self (obviously)
-                        if (target.getNodeId().equals(selfNode.getNodeId())) continue;
+                        if (target.getNodeId().equals(selfNode.getNodeId())) {
+                            continue;
+                        }
 
                         if (GOSSIP_VERBOSE) {
                             System.out.println("[REBALANCE] Sending key " + key + " to NEW replica " + target.getNodeId());
@@ -271,16 +279,12 @@ public class GossipManager {
     /**
      * Update HashRing with current UP and SUSPECT nodes only.
      */
-
-
-
-
     /**
      * Update a single membership entry in both the database and the membership
      * table.
      */
     public void updateMembershipState(MembershipEntry entry, MembershipState newState) {
-        if( entry.getState() == newState) {
+        if (entry.getState() == newState) {
             return; // No change
         }
         entry.setState(newState);
@@ -301,6 +305,18 @@ public class GossipManager {
         if (selfEntry != null) {
             // Increment heartbeat to ensure this "LEAVING" message overrides any recent "UP" messages
             updateMembershipState(selfEntry, MembershipState.LEAVING);
+        }
+
+        if (scheduler != null && !scheduler.isShutdown()) {
+            scheduler.shutdownNow();
+            try {
+                // Wait for the thread to actually stop
+                if (!scheduler.awaitTermination(2, TimeUnit.SECONDS)) {
+                    System.err.println("[GOSSIP] Scheduler did not terminate in time!");
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
         }
 
         if (GOSSIP_VERBOSE) {
@@ -367,7 +383,6 @@ public class GossipManager {
         }
     }
 
-
     /**
      * Mark a node as unresponsive (UP -> SUSPECT -> DOWN or increment failure
      * count).
@@ -413,13 +428,14 @@ public class GossipManager {
                 .filter(e -> !e.getNode().getNodeId().equals(selfNode.getNodeId()))
                 .filter(e
                         -> e.getState() == MembershipState.UP || e.getState() == MembershipState.LOADED_FROM_DB
-                || (e.getState() == MembershipState.SUSPECT  && Math.random() < 0.3)
+                || (e.getState() == MembershipState.SUSPECT && Math.random() < 0.3)
                 )
                 .collect(Collectors.toList());
 
         Collections.shuffle(candidates);
         return candidates.stream().limit(GOSSIP_FANOUT).collect(Collectors.toList());
     }
+
     /**
      * Persist current membership state to database.
      */

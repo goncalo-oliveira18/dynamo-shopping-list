@@ -4,6 +4,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 import org.junit.jupiter.api.AfterEach;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -43,7 +44,7 @@ class GossipFailureDetectionTest {
 
     @Test
     void failureCountsAndTransitions() {
-        gossipManager = new GossipManager(selfNode, db, hashRing, new HashMap<>());
+        gossipManager = new GossipManager(selfNode, db, hashRing, new ConcurrentHashMap<>());
 
         HashRingNode nodeA = new HashRingNode("nodeA", "localhost", 8081, 3, 1);
         gossipManager.addToMembershipTable("nodeA", new MembershipEntry(nodeA, MembershipState.UP, 0, new ArrayList<>()));
@@ -65,7 +66,7 @@ class GossipFailureDetectionTest {
 
     @Test
     void suspectRespondsThenRecovers() throws Exception {
-        gossipManager = new GossipManager(selfNode, db, hashRing, new HashMap<>());
+        gossipManager = new GossipManager(selfNode, db, hashRing, new ConcurrentHashMap<>());
         // Set a mock ZMQ manager to avoid NPE
         MockZeroMQManager mockZmq = new MockZeroMQManager();
         gossipManager.setZmqManager(mockZmq);
