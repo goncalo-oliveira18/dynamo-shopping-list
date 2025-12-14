@@ -3,8 +3,6 @@ package sdle.shopping_list.CRDT;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-import java.time.LocalDate;
-
 import static org.junit.jupiter.api.Assertions.*;
 
 class ShoppingListTest {
@@ -25,7 +23,7 @@ class ShoppingListTest {
         item.getTarget().increment();
         list1.add("apples", item);
 
-        ShoppingList list = new ShoppingList("list1", list1, new LWWRegister<>(false), 1);
+        ShoppingList list = new ShoppingList("list1", list1, false, 1);
         String json = list.toJson();
         assertNotNull(json);
         assertTrue(json.contains("apples"));
@@ -37,7 +35,7 @@ class ShoppingListTest {
         item.getTarget().increment();
         list1.add("milk", item);
 
-        ShoppingList list = new ShoppingList("list1", list1, new LWWRegister<>(false), 1);
+        ShoppingList list = new ShoppingList("list1", list1, false, 1);
         String json = list.toJson();
         ShoppingList restored = ShoppingList.fromJson(json);
 
@@ -50,13 +48,13 @@ class ShoppingListTest {
         ShoppingListItem item1 = new ShoppingListItem(1);
         item1.getTarget().increment();
         list1.add("apples", item1);
-        ShoppingList list1Obj = new ShoppingList("list1", list1, new LWWRegister<>(false), 1);
+        ShoppingList list1Obj = new ShoppingList("list1", list1, false, 1);
         String json1 = list1Obj.toJson();
 
         ShoppingListItem item2 = new ShoppingListItem(2);
         item2.getTarget().increment();
         list2.add("bananas", item2);
-        ShoppingList list2Obj = new ShoppingList("list1", list2, new LWWRegister<>(false), 2);
+        ShoppingList list2Obj = new ShoppingList("list1", list2, false, 2);
 
         ShoppingList deserialized = ShoppingList.fromJson(json1);
         list2Obj.merge(deserialized);
@@ -66,7 +64,7 @@ class ShoppingListTest {
     }
 
     @Test
-    void testMergeEmptyLists() throws Exception {
+    void testMergeEmptyLists() {
         ShoppingList list1Obj = new ShoppingList("list1", 1);
         ShoppingList list2Obj = new ShoppingList("list1", 2);
 
@@ -76,31 +74,31 @@ class ShoppingListTest {
     }
 
     @Test
-    void testMergeWithDeletedFlag() throws Exception {
+    void testMergeWithDeletedFlag() {
         ShoppingListItem item = new ShoppingListItem(1);
         item.getTarget().increment();
         list1.add("apples", item);
-        ShoppingList list1Obj = new ShoppingList("list1", list1, new LWWRegister<>(false), 1);
+        ShoppingList list1Obj = new ShoppingList("list1", list1, false, 1);
 
-        ShoppingList list2Obj = new ShoppingList("list1", 2);
-        list2Obj.getDeleted().set(true);
+        // create a replica that is marked deleted
+        ShoppingList list2Obj = new ShoppingList("list1", list2, true, 2);
 
         list1Obj.merge(list2Obj);
 
-        assertTrue(list1Obj.getDeleted().getValue());
+        assertTrue(list1Obj.getDeleted());
     }
 
     @Test
-    void testMergeConcurrentAdds() throws Exception {
+    void testMergeConcurrentAdds() {
         ShoppingListItem item1 = new ShoppingListItem(1);
         item1.getTarget().increment();
         list1.add("apples", item1);
-        ShoppingList list1Obj = new ShoppingList("list1", list1, new LWWRegister<>(false), 1);
+        ShoppingList list1Obj = new ShoppingList("list1", list1, false, 1);
 
         ShoppingListItem item2 = new ShoppingListItem(2);
         item2.getTarget().increment();
         list2.add("bananas", item2);
-        ShoppingList list2Obj = new ShoppingList("list1", list2, new LWWRegister<>(false), 2);
+        ShoppingList list2Obj = new ShoppingList("list1", list2, false, 2);
 
         list1Obj.merge(list2Obj);
 
@@ -110,17 +108,17 @@ class ShoppingListTest {
     }
 
     @Test
-    void testMergeSameItemDifferentQuantities() throws Exception {
+    void testMergeSameItemDifferentQuantities() {
         ShoppingListItem item1 = new ShoppingListItem(1);
         item1.getTarget().increment();
         item1.getTarget().increment();
         list1.add("apples", item1);
-        ShoppingList list1Obj = new ShoppingList("list1", list1, new LWWRegister<>(false), 1);
+        ShoppingList list1Obj = new ShoppingList("list1", list1, false, 1);
 
         ShoppingListItem item2 = new ShoppingListItem(2);
         item2.getTarget().increment();
         list2.add("apples", item2);
-        ShoppingList list2Obj = new ShoppingList("list1", list2, new LWWRegister<>(false), 2);
+        ShoppingList list2Obj = new ShoppingList("list1", list2, false, 2);
 
         list1Obj.merge(list2Obj);
 
@@ -128,7 +126,7 @@ class ShoppingListTest {
     }
 
     @Test
-    void testMergeMultipleRounds() throws Exception {
+    void testMergeMultipleRounds() {
         ShoppingList list1Obj = new ShoppingList("list1", 1);
         ShoppingList list2Obj = new ShoppingList("list1", 2);
         ShoppingList list3Obj = new ShoppingList("list1", 3);
@@ -159,13 +157,13 @@ class ShoppingListTest {
         ShoppingListItem item1 = new ShoppingListItem(1);
         item1.getTarget().increment();
         list1.add("apples", item1);
-        ShoppingList list1Obj = new ShoppingList("list1", list1, new LWWRegister<>(false), 1);
+        ShoppingList list1Obj = new ShoppingList("list1", list1, false, 1);
         String json1 = list1Obj.toJson();
 
         ShoppingListItem item2 = new ShoppingListItem(2);
         item2.getTarget().increment();
         list2.add("bananas", item2);
-        ShoppingList list2Obj = new ShoppingList("list1", list2, new LWWRegister<>(false), 2);
+        ShoppingList list2Obj = new ShoppingList("list1", list2, false, 2);
 
         ShoppingList deserialized = ShoppingList.fromJson(json1);
         list2Obj.merge(deserialized);
@@ -182,7 +180,7 @@ class ShoppingListTest {
         ShoppingListItem item = new ShoppingListItem(1);
         item.getTarget().increment();
         list1.add("apples", item);
-        ShoppingList list1Obj = new ShoppingList("list1", list1, new LWWRegister<>(false), 1);
+        ShoppingList list1Obj = new ShoppingList("list1", list1, false, 1);
 
         ShoppingList list2Obj = new ShoppingList("list1", 2);
 

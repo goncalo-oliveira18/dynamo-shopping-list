@@ -14,7 +14,8 @@ item.incrementTarget(3)
 item.incrementAcquired(1)
 item.checked.timestamp = 0
 item.itemType.timestamp = 0
-list.deleted.timestamp = 0
+
+list.deleted = false
 list.getShoppingListItems().add("item1", item)
 
 const json = JSON.stringify(list.toSerializable())

@@ -38,7 +38,7 @@ class SerializationSnapshotTest {
         return new ShoppingList(
                 "list1",
                 items,
-                new LWWRegister<>(false, Instant.EPOCH),
+                false,
                 0
         );
     }
