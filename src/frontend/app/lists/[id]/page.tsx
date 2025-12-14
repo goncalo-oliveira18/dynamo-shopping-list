@@ -32,7 +32,7 @@ export default function ShoppingListPage() {
     setListId(rawId)
   }, [rawId, router])
 
-  const { list, updateList, syncEnabled, setSyncEnabled } = useShoppingList(listId ?? "", replicaId)
+  const { list, updateList, syncEnabled, setSyncEnabled, isOffline, setOffline } = useShoppingList(listId ?? "", replicaId)
 
   const isDeleted = Boolean(list?.getDeleted())
 
@@ -173,8 +173,14 @@ export default function ShoppingListPage() {
                 >
                   {syncEnabled ? "Sync On" : "Sync Off"}
                 </span>
-                <span className="text-muted-foreground">
-                  {syncEnabled ? "Sending and merging with the cluster." : "Local-only; changes stay on this device."}
+                <span
+                  className={`rounded-full border px-3 py-1 text-xs font-semibold transition-colors ${
+                    isOffline
+                      ? "border-amber-300 bg-amber-100 text-amber-700"
+                      : "border-emerald-300 bg-emerald-100 text-emerald-700"
+                  }`}
+                >
+                  {isOffline ? "Offline" : "Online"}
                 </span>
               </div>
             </div>
