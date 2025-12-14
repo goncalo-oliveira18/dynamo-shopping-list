@@ -32,6 +32,7 @@ import sdle.shopping_list.hashring.HashRingNode;
 import sdle.shopping_list.network.command.Command;
 
 public class ZeroMQManager {
+
     private final HashRingNode selfNode;
     private final DatabaseManager db;
     private final HashRing hashRing;
@@ -53,7 +54,7 @@ public class ZeroMQManager {
     private long lastGossipTime;
 
     public ZeroMQManager(HashRingNode selfNode, DatabaseManager db, HashRing hashRing,
-                         GossipManager gossipManager) {
+            GossipManager gossipManager) {
         this.selfNode = selfNode;
         this.db = db;
         this.hashRing = hashRing;
@@ -90,7 +91,7 @@ public class ZeroMQManager {
 
                     // Handle incoming messages
                     if (poller.pollin(0)) {
-                        if(running){
+                        if (running) {
                             try {
                                 handleIncomingMessage();
                             } catch (Exception e) {
@@ -98,7 +99,7 @@ public class ZeroMQManager {
                                 e.printStackTrace();
                                 // continue loop to stay alive
                             }
-                        } else{
+                        } else {
                             // We are shutting down. Drain the socket but ignore content
                             // to prevent ZMQ buffer buildup until we close.
                             ZMsg.recvMsg(router).destroy();
@@ -114,7 +115,7 @@ public class ZeroMQManager {
                     }
 
                     // Check for request timeouts
-                    if(running){
+                    if (running) {
                         try {
                             checkTimeouts();
                         } catch (Exception e) {
@@ -149,10 +150,11 @@ public class ZeroMQManager {
         }
     }
 
-
     private void handleIncomingMessage() throws Exception {
         ZMsg msg = ZMsg.recvMsg(router);
-        if (msg == null) return;
+        if (msg == null) {
+            return;
+        }
 
         // As it is a ROUTER socket, the first frame is the sender identity
         String senderId = msg.popString();
@@ -161,19 +163,32 @@ public class ZeroMQManager {
 
         // Dispatch based on message type
         switch (messageType) {
-            case "GOSSIP" -> handleGossip(senderId, msg);
-            case "GOSSIP_RESPONSE" -> handleGossipResponse(senderId, msg);
-            case "PUT_REPLICA" -> handlePutReplica(senderId, msg);
-            case "PUT_REPLICA_ACK" -> handlePutReplicaAck(senderId, msg);
-            case "HINTED_HANDOFF" -> handleHintedHandoff(senderId, msg);
-            case "HINTED_HANDOFF_ACK" -> handleHintedHandoffAck(senderId, msg);
-            case "REBALANCE_PUT" -> handleRebalancePut(senderId, msg);
-            case "REBALANCE_ACK" -> handleRebalanceAck(senderId, msg);
-            case "FORWARD_PUT" -> handleForwardPut(senderId, msg);
-            case "FORWARD_PUT_RESPONSE" -> handleForwardPutResponse(senderId, msg);
-            case "FORWARD_GET" -> handleForwardGet(senderId, msg);
-            case "FORWARD_GET_RESPONSE" -> handleForwardGetResponse(senderId, msg);
-            default -> System.err.println("[ZMQ] Unknown message type: " + messageType);
+            case "GOSSIP" ->
+                handleGossip(senderId, msg);
+            case "GOSSIP_RESPONSE" ->
+                handleGossipResponse(senderId, msg);
+            case "PUT_REPLICA" ->
+                handlePutReplica(senderId, msg);
+            case "PUT_REPLICA_ACK" ->
+                handlePutReplicaAck(senderId, msg);
+            case "HINTED_HANDOFF" ->
+                handleHintedHandoff(senderId, msg);
+            case "HINTED_HANDOFF_ACK" ->
+                handleHintedHandoffAck(senderId, msg);
+            case "REBALANCE_PUT" ->
+                handleRebalancePut(senderId, msg);
+            case "REBALANCE_ACK" ->
+                handleRebalanceAck(senderId, msg);
+            case "FORWARD_PUT" ->
+                handleForwardPut(senderId, msg);
+            case "FORWARD_PUT_RESPONSE" ->
+                handleForwardPutResponse(senderId, msg);
+            case "FORWARD_GET" ->
+                handleForwardGet(senderId, msg);
+            case "FORWARD_GET_RESPONSE" ->
+                handleForwardGetResponse(senderId, msg);
+            default ->
+                System.err.println("[ZMQ] Unknown message type: " + messageType);
         }
 
         msg.destroy();
@@ -201,9 +216,9 @@ public class ZeroMQManager {
                 .filter(entry -> entry.getState() != MembershipState.LOADED_FROM_DB)
                 .toList()));
         if (requestId != null) {
-            sendMessage(senderId, "GOSSIP_RESPONSE", response.toBinaryJson(), requestId);
+            sendMessageInternal(senderId, "GOSSIP_RESPONSE", response.toBinaryJson(), requestId);
         } else {
-            sendMessage(senderId, "GOSSIP_RESPONSE", (Object) response.toBinaryJson()); // cast is to avoid java varargs ambiguity
+            sendMessageInternal(senderId, "GOSSIP_RESPONSE", (Object) response.toBinaryJson()); // cast is to avoid java varargs ambiguity
         }
     }
 
@@ -249,8 +264,8 @@ public class ZeroMQManager {
             ShoppingList existingList = ShoppingList.fromJson(existingJson);
             existingList.merge(clientList);
             value = existingList.toJson();
-        }else{
-            ShoppingList existingList = new ShoppingList(clientList.getId(),selfNode.getNodeId().hashCode());
+        } else {
+            ShoppingList existingList = new ShoppingList(clientList.getId(), selfNode.getNodeId().hashCode());
             existingList.merge(clientList);
             value = existingList.toJson();
         }
@@ -258,7 +273,7 @@ public class ZeroMQManager {
         db.put(key, value);
         System.out.println("[ZMQ] Replica PUT stored key=" + key);
         // Send ACK with requestId
-        sendMessage(senderId, "PUT_REPLICA_ACK", requestId);
+        sendMessageInternal(senderId, "PUT_REPLICA_ACK", requestId);
         System.out.println("[ZMQ] Sent PUT_REPLICA_ACK for requestId=" + requestId);
     }
 
@@ -284,7 +299,7 @@ public class ZeroMQManager {
         db.putHintedHandoff(targetNodeId, key, list.toJson());
         System.out.println("[ZMQ] Stored hinted handoff for " + targetNodeId + ", key=" + key);
 
-        sendMessage(senderId, "HINTED_HANDOFF_ACK", requestId);
+        sendMessageInternal(senderId, "HINTED_HANDOFF_ACK", requestId);
         System.out.println("[ZMQ] Sent HINTED_HANDOFF_ACK for requestId=" + requestId);
     }
 
@@ -306,7 +321,7 @@ public class ZeroMQManager {
         db.put(key, list.toJson());
         System.out.println("[ZMQ] Rebalance PUT stored key=" + key);
 
-        sendMessage(senderId, "REBALANCE_ACK", key);
+        sendMessageInternal(senderId, "REBALANCE_ACK", key);
     }
 
     private void handleRebalanceAck(String senderId, ZMsg msg) {
@@ -338,56 +353,65 @@ public class ZeroMQManager {
                 .toList()));
 
         for (MembershipEntry target : targets) {
-            //System.out.println("[ZMQ] Sending gossip to " + target.getNode().getNodeId());
             String targetId = target.getNode().getNodeId();
             String requestId = UUID.randomUUID().toString();
 
-            // Track this gossip as a pending request so timeouts can be detected
             PendingRequest req = new PendingRequest(requestId, 1, new CompletableFuture<>(), targetId, "GOSSIP");
             pendingRequests.put(requestId, req);
-            sendMessage(targetId, "GOSSIP", message.toBinaryJson(), requestId);
+            sendMessageInternal(targetId, "GOSSIP", message.toBinaryJson(), requestId);
         }
     }
 
     public CompletableFuture<String> sendPutReplica(String nodeId, String key, String jsonValue) {
         CompletableFuture<String> future = new CompletableFuture<>();
-        String requestId = UUID.randomUUID().toString();
 
-        PendingRequest req = new PendingRequest(requestId, 1, future, nodeId, "PUT_REPLICA");
-        pendingRequests.put(requestId, req);
-        System.out.println("[ZMQ] Sending PUT_REPLICA requestId=" + requestId + " for key=" + key);
-        try{
-            ShoppingList shoppingList = ShoppingList.fromJson(jsonValue);
-            sendMessage(nodeId, "PUT_REPLICA", key, shoppingList.toBinaryJson(), requestId);
-        }catch (Exception e){
-            System.err.println("[ZMQ] Error converting jsonValue to ShoppingList for key=" + key + ": " + e.getMessage());
-        }
+        submitCommand(new Command() {
+            @Override
+            public void execute(ZeroMQManager zmqManager) {
+                String requestId = UUID.randomUUID().toString();
+                PendingRequest req = new PendingRequest(requestId, 1, future, nodeId, "PUT_REPLICA");
+                pendingRequests.put(requestId, req);
+                System.out.println("[ZMQ] Sending PUT_REPLICA requestId=" + requestId + " for key=" + key);
+                try {
+                    ShoppingList shoppingList = ShoppingList.fromJson(jsonValue);
+                    sendMessageInternal(nodeId, "PUT_REPLICA", key, shoppingList.toBinaryJson(), requestId);
+                } catch (Exception e) {
+                    System.err.println("[ZMQ] Error converting jsonValue to ShoppingList for key=" + key + ": " + e.getMessage());
+                    future.completeExceptionally(e);
+                }
+            }
+        });
 
         return future;
     }
 
-    public CompletableFuture<String> sendHintedHandoff(String surrogateNodeId, String targetNodeId, String key,  String jsonValue) {
+    public CompletableFuture<String> sendHintedHandoff(String surrogateNodeId, String targetNodeId, String key, String jsonValue) {
         CompletableFuture<String> future = new CompletableFuture<>();
-        String requestId = UUID.randomUUID().toString();
 
-        PendingRequest req = new PendingRequest(requestId, 1, future, surrogateNodeId, "HINTED_HANDOFF");
-        pendingRequests.put(requestId, req);
-
-        System.out.println("[ZMQ] Sending HINTED_HANDOFF requestId=" + requestId + " to surrogate=" + surrogateNodeId + " for target=" + targetNodeId + ", key=" + key);
-        try{
-            ShoppingList shoppingList = ShoppingList.fromJson(jsonValue);
-            sendMessage(surrogateNodeId, "HINTED_HANDOFF", targetNodeId, key, shoppingList.toBinaryJson(), requestId);
-        }catch (Exception e){
-            System.err.println("[ZMQ] Error converting jsonValue to ShoppingList for hinted handoff key=" + key + ": " + e.getMessage());
-        }
+        submitCommand(new Command() {
+            @Override
+            public void execute(ZeroMQManager zmqManager) {
+                String requestId = UUID.randomUUID().toString();
+                PendingRequest req = new PendingRequest(requestId, 1, future, surrogateNodeId, "HINTED_HANDOFF");
+                pendingRequests.put(requestId, req);
+                System.out.println("[ZMQ] Sending HINTED_HANDOFF requestId=" + requestId + " to surrogate=" + surrogateNodeId + " for target=" + targetNodeId + ", key=" + key);
+                try {
+                    ShoppingList shoppingList = ShoppingList.fromJson(jsonValue);
+                    sendMessageInternal(surrogateNodeId, "HINTED_HANDOFF", targetNodeId, key, shoppingList.toBinaryJson(), requestId);
+                } catch (Exception e) {
+                    System.err.println("[ZMQ] Error converting jsonValue to ShoppingList for hinted handoff key=" + key + ": " + e.getMessage());
+                    future.completeExceptionally(e);
+                }
+            }
+        });
 
         return future;
     }
 
     /**
-     * Part of the Graceful Shutdown procedure
-     * Dump all stored Hinted Handoffs to my direct successor in the ring.
-     * They are inheriting my range, so they inherit my "surrogate" duties.
+     * Part of the Graceful Shutdown procedure Dump all stored Hinted Handoffs
+     * to my direct successor in the ring. They are inheriting my range, so they
+     * inherit my "surrogate" duties.
      */
     public void migrateStoredHandoffs() {
         // Find the successor
@@ -403,27 +427,36 @@ public class ZeroMQManager {
                 String key = item.getKey();
                 String jsonVal = item.getValue();
 
-                try {
-                    ShoppingList sl = ShoppingList.fromJson(jsonVal);
-                System.out.println("[SHUTDOWN] Migrating handoff key=" + key + " for target " + targetId + " to successor " + successor.getNodeId());
-                    // Fire-and-Forget
-                    sendMessage(successor.getNodeId(), "HINTED_HANDOFF", 
-                        targetId, key, sl.toBinaryJson(), "NO_ACK_NEEDED");
-                } catch (Exception e) {
-                    System.err.println("[SHUTDOWN] Failed to migrate handoff: " + e.getMessage());
-                }
+                submitCommand(new Command() {
+                    @Override
+                    public void execute(ZeroMQManager zmqManager) {
+                        try {
+                            ShoppingList sl = ShoppingList.fromJson(jsonVal);
+                            System.out.println("[SHUTDOWN] Migrating handoff key=" + key + " for target " + targetId + " to successor " + successor.getNodeId());
+                            sendMessageInternal(successor.getNodeId(), "HINTED_HANDOFF",
+                                    targetId, key, sl.toBinaryJson(), "NO_ACK_NEEDED");
+                        } catch (Exception e) {
+                            System.err.println("[SHUTDOWN] Failed to migrate handoff: " + e.getMessage());
+                        }
+                    }
+                });
             }
         }
     }
 
     public void sendRebalancePut(String nodeId, String key, String jsonValue) {
-        pendingRebalanceAcks.computeIfAbsent(key, k -> ConcurrentHashMap.newKeySet()).add(nodeId);
-        try{
-            ShoppingList shoppingList = ShoppingList.fromJson(jsonValue);
-            sendMessage(nodeId, "REBALANCE_PUT", key, shoppingList.toBinaryJson());
-        }catch (Exception e){
-            System.err.println("[ZMQ] Error converting jsonValue to ShoppingList for rebalance key =" + key + ": " + e.getMessage());
-        }
+        submitCommand(new Command() {
+            @Override
+            public void execute(ZeroMQManager zmqManager) {
+                pendingRebalanceAcks.computeIfAbsent(key, k -> ConcurrentHashMap.newKeySet()).add(nodeId);
+                try {
+                    ShoppingList shoppingList = ShoppingList.fromJson(jsonValue);
+                    sendMessageInternal(nodeId, "REBALANCE_PUT", key, shoppingList.toBinaryJson());
+                } catch (Exception e) {
+                    System.err.println("[ZMQ] Error converting jsonValue to ShoppingList for rebalance key=" + key + ": " + e.getMessage());
+                }
+            }
+        });
     }
 
     public void restoreHintedHandoff(String targetNodeId) {
@@ -439,9 +472,8 @@ public class ZeroMQManager {
         }
     }
 
-
-    // you can add parts of type String or byte[] (because some messages have both)
-    private void sendMessage(String targetNodeId, String messageType, Object... parts) {
+    // sendMessageInternal - only called from reactor thread
+    private void sendMessageInternal(String targetNodeId, String messageType, Object... parts) {
         ZMQ.Socket dealer = getOrCreateDealer(targetNodeId);
 
         ZMsg msg = new ZMsg();
@@ -465,7 +497,9 @@ public class ZeroMQManager {
     private ZMQ.Socket getOrCreateDealer(String nodeId) {
         return dealerSockets.computeIfAbsent(nodeId, id -> {
             MembershipEntry entry = gossipManager.getMembershipTable().get(id);
-            if (entry == null) return null;
+            if (entry == null) {
+                return null;
+            }
 
             HashRingNode node = entry.getNode();
             ZMQ.Socket dealer = context.createSocket(SocketType.DEALER);
@@ -505,8 +539,8 @@ public class ZeroMQManager {
     }
 
     /**
-     * Queues a command to broadcast the current membership state (which is now DOWN)
-     * to random peers immediately.
+     * Queues a command to broadcast the current membership state (which is now
+     * DOWN) to random peers immediately.
      */
     public void sendShutdownGossip() {
         running = false;
@@ -514,13 +548,20 @@ public class ZeroMQManager {
 
         // Construct the message containing only self as DOWN (self is what matters)
         MembershipEntry selfEntry = gossipManager.getMembershipTable().get(selfNode.getNodeId());
-        if (selfEntry == null) return;
+        if (selfEntry == null) {
+            return;
+        }
 
         GossipMessage goodbyeMsg = new GossipMessage(List.of(selfEntry));
 
         for (MembershipEntry target : targets) {
-            System.out.println("[ZMQ] Sending shutdown signal to " + target.getNode().getNodeId());
-            sendMessage(target.getNode().getNodeId(), "GOSSIP", (Object) goodbyeMsg.toBinaryJson());
+            submitCommand(new Command() {
+                @Override
+                public void execute(ZeroMQManager zmqManager) {
+                    System.out.println("[ZMQ] Sending shutdown signal to " + target.getNode().getNodeId());
+                    sendMessageInternal(target.getNode().getNodeId(), "GOSSIP", (Object) goodbyeMsg.toBinaryJson());
+                }
+            });
         }
     }
 
@@ -559,18 +600,17 @@ public class ZeroMQManager {
             ShoppingList existingList = ShoppingList.fromJson(existingJson);
             existingList.merge(clientList);
             value = existingList.toJson();
-        }else{
-            ShoppingList existingList = new ShoppingList(clientList.getId(),selfNode.getNodeId().hashCode());
+        } else {
+            ShoppingList existingList = new ShoppingList(clientList.getId(), selfNode.getNodeId().hashCode());
             existingList.merge(clientList);
             value = existingList.toJson();
         }
 
-        // Store locally (I am in the preference list)
         db.put(key, value);
         System.out.println("[ZMQ] Stored forwarded PUT key=" + key);
 
-        // Use extracted replication method
-        replicateToPreferenceList(key, value, senderId, requestId);
+        // Replication is already on reactor thread, use internal method
+        replicateToPreferenceListInternal(key, value, senderId, requestId);
     }
 
     public HashRing getHashRing() {
@@ -588,41 +628,61 @@ public class ZeroMQManager {
      * @return CompletableFuture that completes when replication finishes (or times out)
      */
     public CompletableFuture<Void> replicateToPreferenceList(String key, String jsonValue, String senderId, String requestId) {
+        CompletableFuture<Void> result = new CompletableFuture<>();
+
+        submitCommand(new Command() {
+            @Override
+            public void execute(ZeroMQManager zmqManager) {
+                replicateToPreferenceListInternal(key, jsonValue, senderId, requestId)
+                        .whenComplete((v, ex) -> {
+                            if (ex != null) {
+                                result.completeExceptionally(ex);
+                            } else {
+                                result.complete(v);
+                            }
+                        });
+            }
+        });
+
+        return result;
+    }
+
+    // Internal method - only called from reactor thread
+    private CompletableFuture<Void> replicateToPreferenceListInternal(String key, String jsonValue, String senderId, String requestId) {
         List<HashRingNode> replicas = hashRing.getPreferenceList(key);
         List<HashRingNode> upNodes = gossipManager.getUpNodes();
         List<CompletableFuture<String>> futures = new ArrayList<>();
+
         for (HashRingNode replica : replicas) {
             if (replica.getNodeId().equals(selfNode.getNodeId())) {
-                continue; // Skip self
+                continue;
             }
 
             boolean isUp = upNodes.stream()
                     .anyMatch(n -> n.getNodeId().equals(replica.getNodeId()));
 
             if (isUp) {
-                CompletableFuture<String> future = sendPutReplica(replica.getNodeId(), key, jsonValue);
+                CompletableFuture<String> future = sendPutReplicaInternal(replica.getNodeId(), key, jsonValue);
                 futures.add(future);
             } else {
-                // Replica is DOWN - use hinted handoff
                 HashRingNode surrogate = findSurrogateNode(replica);
                 if (surrogate != null) {
                     System.out.println("[ZMQ] Replica " + replica.getNodeId() + " is DOWN. Using surrogate " + surrogate.getNodeId());
-                    sendHintedHandoff(surrogate.getNodeId(), replica.getNodeId(), key, jsonValue);
-                }else{
+                    sendHintedHandoffInternal(surrogate.getNodeId(), replica.getNodeId(), key, jsonValue);
+                } else {
                     System.err.println("[ZMQ] No surrogate found for DOWN replica " + replica.getNodeId() + ". Hinted handoff skipped for key=" + key);
                 }
             }
         }
 
-        // Wait for quorum and respond if this is a forwarded request
         CompletableFuture<Void> result = CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new))
                 .orTimeout(2, TimeUnit.SECONDS);
 
         if (senderId != null && requestId != null) {
             result.thenRun(() -> {
-                sendMessage(senderId, "FORWARD_PUT_RESPONSE", requestId, "OK");
+                sendMessageInternal(senderId, "FORWARD_PUT_RESPONSE", requestId, "OK");
             }).exceptionally(ex -> {
-                sendMessage(senderId, "FORWARD_PUT_RESPONSE", requestId, "ERROR");
+                sendMessageInternal(senderId, "FORWARD_PUT_RESPONSE", requestId, "ERROR");
                 return null;
             });
         } else {
@@ -633,6 +693,45 @@ public class ZeroMQManager {
         }
 
         return result;
+    }
+
+    // Internal method - only called from reactor thread
+    private CompletableFuture<String> sendPutReplicaInternal(String nodeId, String key, String jsonValue) {
+        CompletableFuture<String> future = new CompletableFuture<>();
+        String requestId = UUID.randomUUID().toString();
+
+        PendingRequest req = new PendingRequest(requestId, 1, future, nodeId, "PUT_REPLICA");
+        pendingRequests.put(requestId, req);
+        System.out.println("[ZMQ] Sending PUT_REPLICA requestId=" + requestId + " for key=" + key);
+        try {
+            ShoppingList shoppingList = ShoppingList.fromJson(jsonValue);
+            sendMessageInternal(nodeId, "PUT_REPLICA", key, shoppingList.toBinaryJson(), requestId);
+        } catch (Exception e) {
+            System.err.println("[ZMQ] Error converting jsonValue to ShoppingList for key=" + key + ": " + e.getMessage());
+            future.completeExceptionally(e);
+        }
+
+        return future;
+    }
+
+    // Internal method - only called from reactor thread
+    private CompletableFuture<String> sendHintedHandoffInternal(String surrogateNodeId, String targetNodeId, String key, String jsonValue) {
+        CompletableFuture<String> future = new CompletableFuture<>();
+        String requestId = UUID.randomUUID().toString();
+
+        PendingRequest req = new PendingRequest(requestId, 1, future, surrogateNodeId, "HINTED_HANDOFF");
+        pendingRequests.put(requestId, req);
+
+        System.out.println("[ZMQ] Sending HINTED_HANDOFF requestId=" + requestId + " to surrogate=" + surrogateNodeId + " for target=" + targetNodeId + ", key=" + key);
+        try {
+            ShoppingList shoppingList = ShoppingList.fromJson(jsonValue);
+            sendMessageInternal(surrogateNodeId, "HINTED_HANDOFF", targetNodeId, key, shoppingList.toBinaryJson(), requestId);
+        } catch (Exception e) {
+            System.err.println("[ZMQ] Error converting jsonValue to ShoppingList for hinted handoff key=" + key + ": " + e.getMessage());
+            future.completeExceptionally(e);
+        }
+
+        return future;
     }
 
     public HashRingNode findSurrogateNode(HashRingNode failedNode) {
@@ -687,15 +786,13 @@ public class ZeroMQManager {
 
         System.out.println("[ZMQ] Received forwarded GET for key=" + key);
 
-        // This node should be in preference list - perform quorum read
-        // For now, just read locally (TODO: implement full quorum logic)
         String value = db.get(key);
-        ShoppingList resultingList = ShoppingList.fromJson(value);
 
         if (value != null) {
-            sendMessage(senderId, "FORWARD_GET_RESPONSE", requestId, resultingList.toBinaryJson());
+            ShoppingList resultingList = ShoppingList.fromJson(value);
+            sendMessageInternal(senderId, "FORWARD_GET_RESPONSE", requestId, resultingList.toBinaryJson());
         } else {
-            sendMessage(senderId, "FORWARD_GET_RESPONSE", requestId, "NOT_FOUND");
+            sendMessageInternal(senderId, "FORWARD_GET_RESPONSE", requestId, "NOT_FOUND");
         }
     }
 
@@ -731,29 +828,26 @@ public class ZeroMQManager {
     }
 
     public void sendForwardPut(String targetNodeId, String key, String value, CompletableFuture<String> future) {
+        // This method is called from Command.execute(), which runs on the reactor thread
+        // So we can directly send the message without submitting another command
         String requestId = UUID.randomUUID().toString();
-
         PendingRequest req = new PendingRequest(requestId, 1, future, targetNodeId, "FORWARD_PUT");
         pendingRequests.put(requestId, req);
-        try{
+        try {
             ShoppingList shoppingList = ShoppingList.fromJson(value);
-            sendMessage(targetNodeId, "FORWARD_PUT", key, shoppingList.toBinaryJson() , requestId);
-        } catch (Exception e){
+            sendMessageInternal(targetNodeId, "FORWARD_PUT", key, shoppingList.toBinaryJson(), requestId);
+        } catch (Exception e) {
             System.err.println("[ZMQ] Error converting jsonValue to ShoppingList for forwarded PUT key=" + key + ": " + e.getMessage());
-            return;
+            future.completeExceptionally(e);
         }
-
-
     }
 
     public void sendForwardGet(String targetNodeId, String key, CompletableFuture<String> future) {
+        // This method is called from Command.execute(), which runs on the reactor thread
+        // So we can directly send the message without submitting another command
         String requestId = UUID.randomUUID().toString();
-
         PendingRequest req = new PendingRequest(requestId, 1, future, targetNodeId, "FORWARD_GET");
         pendingRequests.put(requestId, req);
-
-        sendMessage(targetNodeId, "FORWARD_GET", key, requestId);
+        sendMessageInternal(targetNodeId, "FORWARD_GET", key, requestId);
     }
-
-
 }
