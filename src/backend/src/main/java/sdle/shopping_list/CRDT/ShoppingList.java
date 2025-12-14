@@ -45,7 +45,7 @@ public class ShoppingList implements Mergeable<ShoppingList> {
         return replicaId;
     }
 
-    // merge must combine AWMap and LWW register using their merge rules
+    // merge must combine AWMap and deleted boolean using their merge rules
     public void merge(ShoppingList other) {
         this.shoppingListItems.merge(other.shoppingListItems);
         this.deleted = this.deleted || other.deleted;

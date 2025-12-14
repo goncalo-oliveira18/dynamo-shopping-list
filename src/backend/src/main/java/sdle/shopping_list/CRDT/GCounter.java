@@ -43,13 +43,6 @@ public class GCounter {
         this.counters.put(replicaId, this.counters.get(replicaId) + 1);
     }
 
-    /***
-     * Likely not needed and not listed in slides but could be useful
-    public void increment(int amount) {
-        this.counters.put(replicaId, this.counters.get(replicaId) + amount);
-    }
-     ***/
-
     // value(m) = sum over all  m{j} such that j in dom(m)
     // Basically means sum the counters of all nodes
     @JsonIgnore

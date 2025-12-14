@@ -3,12 +3,9 @@ package sdle.shopping_list;
 import java.io.IOException;
 import java.util.*;
 
-import sdle.shopping_list.database.DatabaseManager;
-import sdle.shopping_list.gossip.MembershipEntry;
-import sdle.shopping_list.hashring.HashRing;
+
 import sdle.shopping_list.hashring.HashRingNode;
 import sdle.shopping_list.network.ServerNode;
-import sdle.shopping_list.gossip.MembershipState;
 
 
 public class Main {

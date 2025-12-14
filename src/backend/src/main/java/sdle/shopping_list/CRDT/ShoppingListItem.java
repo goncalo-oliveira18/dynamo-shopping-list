@@ -54,11 +54,6 @@ public class ShoppingListItem implements Mergeable<ShoppingListItem> {
         this.itemType = new LWWRegister<>(ItemType.QUANTITY);
     }
 
-    /** Increase the target quantity
-    public synchronized void incrementTarget(int amount) {
-        target.increment(amount);
-    }
-    */
 
     /** Decrease the target quantity */
     public synchronized void decrementTarget() {

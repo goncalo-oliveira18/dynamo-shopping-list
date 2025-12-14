@@ -12,7 +12,6 @@ import org.junit.jupiter.api.io.TempDir;
 import sdle.shopping_list.database.DatabaseManager;
 import sdle.shopping_list.hashring.HashRing;
 import sdle.shopping_list.hashring.HashRingNode;
-import sdle.shopping_list.network.ServerNode;
 import sdle.shopping_list.network.ZeroMQManager;
 
 /**

@@ -32,7 +32,7 @@ export default function ShoppingListPage() {
     setListId(rawId)
   }, [rawId, router])
 
-  const { list, updateList, syncEnabled, setSyncEnabled, isOffline, setOffline } = useShoppingList(listId ?? "", replicaId)
+  const { list, updateList, syncEnabled, setSyncEnabled, isOffline } = useShoppingList(listId ?? "", replicaId)
 
   const isDeleted = Boolean(list?.getDeleted())
 
@@ -203,7 +203,6 @@ export default function ShoppingListPage() {
                   onClick={() => {
                     // mark the list as deleted in the CRDT; sync/push will happen by the useShoppingList sync loop
                     updateList((draft) => {
-                      // `deleted` is now a plain boolean on the CRDT instance
                       if (typeof (draft as any).setDeleted === "function") {
                         (draft as any).setDeleted(true)
                       } else {

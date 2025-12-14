@@ -39,8 +39,8 @@ public class ZeroMQManager {
     private final GossipManager gossipManager;
 
     private ZContext context;
-    private ZMQ.Socket router; // used to receive messages from other nodes
-    private final Map<String, ZMQ.Socket> dealerSockets; // used to send messages to other nodes
+    private ZMQ.Socket router; 
+    private final Map<String, ZMQ.Socket> dealerSockets; 
     private final BlockingQueue<Command> commandQueue;
 
     private volatile boolean running;

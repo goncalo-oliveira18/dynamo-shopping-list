@@ -40,21 +40,10 @@ public class PNCounter implements Mergeable<PNCounter> {
         positiveCounter.increment();
     }
 
-    /** Likely not needed and not listed in slides but could be useful
-     * public void increment(int amount) {
-        positiveCounter.increment(amount);
-    }**/
-
     // deci ((p, n)) = (p, inci (n))
     public void decrement() {
         negativeCounter.increment();
     }
-
-    /** Likely not needed and not listed in slides but could be useful
-    public void decrement(int amount) {
-        negativeCounter.increment(amount);
-    }*/
-
 
     // value((p, n)) = value(p) − value(n)
     @JsonIgnore
