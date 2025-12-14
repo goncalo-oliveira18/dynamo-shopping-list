@@ -29,7 +29,6 @@ public class PNCounter implements Mergeable<PNCounter> {
 
     public PNCounter(Integer replicaId){
         // Ensure fields are non-null; if absent, create empty counters with null node id.
-        //constructor code kinda weird but ok xd (i did this to avoid jackson issues)
         this.replicaId = replicaId;
         this.positiveCounter = new GCounter(replicaId);
         this.negativeCounter = new GCounter(replicaId);
