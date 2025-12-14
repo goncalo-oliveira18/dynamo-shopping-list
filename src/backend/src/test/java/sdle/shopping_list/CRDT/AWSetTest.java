@@ -9,31 +9,31 @@ import static org.junit.jupiter.api.Assertions.*;
 class AWSetTest {
 
     @Test
-    void testLocalAdd() {
+    void localAddStoresElementAndDot() {
         AWSet<String> set = new AWSet<>(1, null, null);
 
         set.add("apple");
 
         assertTrue(set.contains("apple"));
         assertEquals(1, set.getElements().size());
-        assertEquals(1, set.getReplicaId());
-        assertEquals(1, set.getElements().size());
+        assertEquals(1, set.getCausalContext().size());
+        assertEquals(1, set.getCausalContext().iterator().next().getSeq());
     }
 
     @Test
-    void testLocalRemove() {
+    void localRemoveDropsElementButKeepsDotInContext() {
         AWSet<String> set = new AWSet<>(1, null, null);
 
         set.add("apple");
         set.remove("apple");
 
         assertFalse(set.contains("apple"));
-        // Dot remains in causal context, but element removed
         assertTrue(set.getElements().isEmpty());
+        assertEquals(1, set.getCausalContext().size(), "Remove should leave the dot in context");
     }
 
     @Test
-    void testRemoveAfterAddObservedRemoveWins() {
+    void observedRemoveWinsAfterMerge() {
         AWSet<String> s1 = new AWSet<>(1, null, null);
         AWSet<String> s2 = new AWSet<>(2, null, null);
 
@@ -54,7 +54,7 @@ class AWSetTest {
     }
 
     @Test
-    void testConcurrentAddAndRemove_AddWins() {
+    void concurrentAddAndRemove_AddWins() {
         AWSet<String> s1 = new AWSet<>(1, null, null);
         AWSet<String> s2 = new AWSet<>(2, null, null);
 
@@ -70,7 +70,7 @@ class AWSetTest {
     }
 
     @Test
-    void testConcurrentAddsDifferentDots() {
+    void concurrentAddsKeepAllDots() {
         AWSet<String> s1 = new AWSet<>(1, null, null);
         AWSet<String> s2 = new AWSet<>(2, null, null);
 
@@ -82,10 +82,11 @@ class AWSetTest {
 
         assertTrue(s1.contains("cat"));
         assertEquals(1, s1.getElements().size());
+        assertEquals(2, s1.getCausalContext().size(), "Two dots should remain after merge");
     }
 
     @Test
-    void testMergePreservesElementsUnknownInOtherReplica_f_s_cprime() {
+    void mergePreservesElementsUnknownInOtherReplica() {
         AWSet<String> s1 = new AWSet<>(1, null, null);
         AWSet<String> s2 = new AWSet<>(2, null, null);
 
@@ -101,7 +102,7 @@ class AWSetTest {
     }
 
     @Test
-    void testMergePreservesOtherReplicaElementsUnknownHere_f_sprime_c() {
+    void mergePreservesElementsUnknownHere() {
         AWSet<String> s1 = new AWSet<>(1, null, null);
         AWSet<String> s2 = new AWSet<>(2, null, null);
 
@@ -115,7 +116,7 @@ class AWSetTest {
     }
 
     @Test
-    void testCausalContextMerged() {
+    void mergeCombinesCausalContexts() {
         AWSet<String> s1 = new AWSet<>(1, null, null);
         AWSet<String> s2 = new AWSet<>(2, null, null);
 
@@ -130,7 +131,7 @@ class AWSetTest {
     }
 
     @Test
-    void testRemovingOneDotOfMultiDotElementDoesNotRemoveOthers() {
+    void removeAfterMergeRemovesAllDotsForElement() {
         AWSet<String> s1 = new AWSet<>(1, null, null);
         AWSet<String> s2 = new AWSet<>(2, null, null);
 
@@ -142,14 +143,15 @@ class AWSetTest {
         s1.merge(s2);
 
         // remove only removes by element, not by dot
-        // AWSet semantics: remove removes ALL element-dot pairs
         s1.remove("mango");
 
         assertFalse(s1.contains("mango"));
+        assertTrue(s1.getElements().isEmpty());
+        assertEquals(2, s1.getCausalContext().size(), "Dots remain recorded after remove");
     }
 
     @Test
-    void testMergeWithRemoveAfterObservedAdd_RemoveWins() {
+    void removeAfterObservedAddWinsAcrossMerge() {
         AWSet<String> s1 = new AWSet<>(1, null, null);
         AWSet<String> s2 = new AWSet<>(2, null, null);
 
@@ -168,31 +170,22 @@ class AWSetTest {
     }
 
     @Test
-    void testJoseCustom(){
-        AWSet<String> s1 = new AWSet<>(1, null, null);
-        AWSet<String> s2 = new AWSet<>(2, null, null);
-        s1.add("zebra");
+    void mergeIsIdempotentAndCommutative() {
+        AWSet<String> a = new AWSet<>(1, null, null);
+        AWSet<String> b = new AWSet<>(2, null, null);
 
-        // s2 sees add
-        s2.merge(s1);
-        s2.merge(s1);
-        s2.merge(s1);
-        s2.merge(s1);
-        s2.merge(s1);
-        s2.merge(s1);
-        s2.merge(s1);
-        s2.merge(s1);
-        s2.merge(s1);
-        s2.merge(s1);
-        s2.merge(s1);
-        s2.merge(s1);
-        s2.merge(s1);
-        s2.merge(s1);s2.merge(s1);
-        s2.merge(s1);
-        s1.merge(s2);
-        s1.merge(s2);
-        s1.merge(s2);
-        s1.merge(s2);
+        a.add("apple");
+        b.add("banana");
 
+        AWSet<String> mergeAB = new AWSet<>(1, a.getSet(), a.getCausalContext());
+        mergeAB.merge(b);
+
+        AWSet<String> mergeBA = new AWSet<>(2, b.getSet(), b.getCausalContext());
+        mergeBA.merge(a);
+
+        assertEquals(mergeAB.getElements(), mergeBA.getElements(), "Merge should be commutative");
+
+        mergeAB.merge(b);
+        assertEquals(2, mergeAB.getElements().size(), "Merging same state twice should not duplicate elements");
     }
 }

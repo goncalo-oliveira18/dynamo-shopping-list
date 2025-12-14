@@ -28,19 +28,6 @@ class LWWRegisterTest {
     }
 
     @Test
-    void testSetDoesNotOverwriteWithOlderTimestamp() {
-        LWWRegister<String> reg = new LWWRegister<>("initial");
-
-        Instant oldTs = reg.getTimestamp();
-
-        // manually simulate an older timestamp
-        reg.set("value1");
-        Instant newTs = reg.getTimestamp();
-
-        assertTrue(newTs.isAfter(oldTs));
-    }
-
-    @Test
     void testMergeTakesNewerValue() {
         LWWRegister<String> a = new LWWRegister<>("A");
         LWWRegister<String> b = new LWWRegister<>("B");
@@ -63,11 +50,13 @@ class LWWRegisterTest {
         Instant older = a.getTimestamp().minusMillis(50);
         LWWRegister<String> b = new LWWRegister<>("B", older);
 
+        Instant beforeMerge = a.getTimestamp();
+
         a.merge(b);
 
         // Should remain unchanged
         assertEquals("A", a.getValue());
-        assertEquals(a.getTimestamp(), a.getTimestamp());
+        assertEquals(beforeMerge, a.getTimestamp());
     }
 
     @Test
@@ -82,6 +71,36 @@ class LWWRegisterTest {
         // Your implementation keeps "this" when timestamps tie
         assertEquals("A", a.getValue());
         assertEquals(ts, a.getTimestamp());
+    }
+
+    @Test
+    void testMergeSequenceKeepsNewestAcrossMultipleReplicas() {
+        Instant base = Instant.now();
+        LWWRegister<String> reg = new LWWRegister<>("A", base);
+        LWWRegister<String> older = new LWWRegister<>("B", base.minusMillis(10));
+        LWWRegister<String> newer = new LWWRegister<>("C", base.plusMillis(20));
+
+        reg.merge(older);
+        assertEquals("A", reg.getValue(), "Older state must not override current");
+
+        reg.merge(newer);
+        assertEquals("C", reg.getValue());
+        assertEquals(base.plusMillis(20), reg.getTimestamp());
+    }
+
+    @Test
+    void testMergeIdempotent() {
+        Instant ts = Instant.now();
+        LWWRegister<String> a = new LWWRegister<>("Value", ts);
+        LWWRegister<String> b = new LWWRegister<>("Value", ts);
+
+        a.merge(b);
+        Instant afterFirst = a.getTimestamp();
+
+        a.merge(b);
+
+        assertEquals("Value", a.getValue());
+        assertEquals(afterFirst, a.getTimestamp());
     }
 
     @Test

@@ -238,5 +238,26 @@ class ShoppingListTest {
         assertEquals(original.getId(), fromBinary.getId());
     }
 
+    @Test
+    public void mergeCopiesItemStateAcrossReplicas() {
+        ShoppingList replica1 = new ShoppingList("listA", 1);
+        ShoppingList replica2 = new ShoppingList("listA", 2);
+        ShoppingListItem item = new ShoppingListItem(2, ShoppingListItem.ItemType.QUANTITY);
+        item.getTarget().increment();
+        item.getTarget().increment();
+        item.getAcquired().increment();
+
+        replica2.getShoppingListItems().add("apple", item);
+
+        replica1.merge(replica2);
+
+        ShoppingListItem merged = replica1.getShoppingListItems().getShoppingListItemValue("apple");
+        assertNotNull(merged, "Merged list should contain the remote item");
+        assertEquals(2, merged.getTarget().getValue());
+        assertEquals(1, merged.getAcquired().getValue());
+        assertEquals(ShoppingListItem.ItemType.QUANTITY, merged.getItemType().getValue());
+    }
+
+
 
 }

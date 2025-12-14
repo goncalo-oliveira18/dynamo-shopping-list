@@ -142,12 +142,21 @@ class ShoppingListItemMapTest {
     }
 
     @Test
-    void testCustomJose() {
-        ShoppingListItemMap<String> map = new ShoppingListItemMap<>(1);
-        ShoppingListItemMap<String> map2 = new ShoppingListItemMap<>(2);
-        ShoppingListItem  item = new ShoppingListItem(2, ShoppingListItem.ItemType.QUANTITY);
-        map2.add("apple", item);
-        map.merge(map2);
-        assertTrue( map.getShoppingListItemValue("apple").getReplicaId() == 1);
+    void testMergeCreatesLocalReplicaItemsWhenMissing() {
+        ShoppingListItemMap<String> local = new ShoppingListItemMap<>(1);
+        ShoppingListItemMap<String> remote = new ShoppingListItemMap<>(2);
+        ShoppingListItem item = new ShoppingListItem(2, ShoppingListItem.ItemType.QUANTITY);
+        item.getTarget().increment();
+        item.getAcquired().increment();
+
+        remote.add("apple", item);
+
+        local.merge(remote);
+
+        ShoppingListItem merged = local.getShoppingListItemValue("apple");
+        assertNotNull(merged, "Merged item should exist locally");
+        assertEquals(1, merged.getReplicaId(), "Merged instance should adopt local replicaId");
+        assertEquals(1, merged.getTarget().getValue(), "Counters must be merged into new instance");
+        assertEquals(1, merged.getAcquired().getValue());
     }
 }
