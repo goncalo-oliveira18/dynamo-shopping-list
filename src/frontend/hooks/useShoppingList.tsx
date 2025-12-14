@@ -136,6 +136,7 @@ async function fetchWithRouting(listId: string, path: string, init?: RequestInit
 export function useShoppingList(listId: string, replicaId: number) {
   const [list, setList] = useState(() => new ShoppingList(listId, replicaId))
   const [syncEnabled, setSyncEnabled] = useState(true)
+  const [isOffline, setOffline] = useState(false)
   const listRef = useRef(list)
 
   // keep ref in sync
@@ -234,7 +235,12 @@ export function useShoppingList(listId: string, replicaId: number) {
 
     try {
       const remote = await pullFromServer()
-      if (!remote) return
+      if (!remote) {
+        setOffline(true)
+        return
+      }
+
+      if (isOffline) setOffline(false)
 
       setList(prev => {
         const localCopy = ShoppingList.fromSerializable(prev.toSerializable(), replicaId)
@@ -250,7 +256,10 @@ export function useShoppingList(listId: string, replicaId: number) {
   }, [listId, replicaId, persistSnapshot, pushToServer, pullFromServer, syncEnabled])
 
   useEffect(() => {
-    if (!listId || !syncEnabled) return
+    if (!listId || !syncEnabled) {
+      if (!isOffline) setOffline(true)
+      return
+    }
     let cancelled = false
 
     void syncOnce()
@@ -260,6 +269,8 @@ export function useShoppingList(listId: string, replicaId: number) {
       if (!cancelled) void syncOnce()
     }, SYNC_INTERVAL_MS)
 
+    const offlineInterval = setInterval(() => setOffline(navigator.onLine!==true), SYNC_INTERVAL_MS); // call the function name only not with function with call `()`
+
     const safeInterval = setInterval(() => {
       if (!cancelled) void refreshSafeNodes(listId)
     }, SAFE_REFRESH_MS)
@@ -268,6 +279,7 @@ export function useShoppingList(listId: string, replicaId: number) {
       cancelled = true
       clearInterval(syncInterval)
       clearInterval(safeInterval)
+      clearInterval(offlineInterval)
     }
   }, [listId, syncOnce, syncEnabled])
 
@@ -282,5 +294,5 @@ export function useShoppingList(listId: string, replicaId: number) {
     })
   }, [listId, replicaId, persistSnapshot])
 
-  return { list, updateList, syncEnabled, setSyncEnabled }
+  return { list, updateList, syncEnabled, setSyncEnabled, isOffline, setOffline }
 }
