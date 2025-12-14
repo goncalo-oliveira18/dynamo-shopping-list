@@ -1,13 +1,14 @@
 package sdle.shopping_list;
 
 import java.io.IOException;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.List;
+import java.util.*;
 
+import sdle.shopping_list.database.DatabaseManager;
+import sdle.shopping_list.gossip.MembershipEntry;
 import sdle.shopping_list.hashring.HashRing;
 import sdle.shopping_list.hashring.HashRingNode;
 import sdle.shopping_list.network.ServerNode;
+import sdle.shopping_list.gossip.MembershipState;
 
 
 public class Main {
@@ -40,21 +41,11 @@ public class Main {
 
         // If not a seed, create a new node definition
         if (selfNode == null) {
-            selfNode = new HashRingNode(nodeId, "127.0.0.1", port, 150, 1);
+            selfNode = new HashRingNode(nodeId, "127.0.0.1", port, 5, 1);
         }
-
-        // Create HashRing with replication factor 3 (just means preference list size is 3)
-        HashRing hashRing = new HashRing();
-        List<HashRingNode> initialNodes = new ArrayList<>(seedNodes);
-        if(!isSeedNode) {
-            initialNodes.add(selfNode);
-        }
-
-        hashRing.updateNodes(initialNodes);
-        hashRing.printRing();
 
         // data_<nodeId> as dir used by rocksdb
-        ServerNode server = new ServerNode(selfNode, "data_" + nodeId, hashRing, seedNodes);
+        ServerNode server = new ServerNode(selfNode, "data_" + nodeId, seedNodes);
         try {
             System.out.println("Starting node: " + nodeId + " on port " + port + (isSeedNode ? " (SEED NODE)" : ""));
             server.run();

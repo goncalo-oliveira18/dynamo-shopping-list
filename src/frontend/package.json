@@ -72,5 +72,7 @@
     "tw-animate-css": "1.3.3",
     "typescript": "^5",
     "vitest": "^4.0.14"
+    ,
+    "ts-node": "^10.9.1"
   }
 }

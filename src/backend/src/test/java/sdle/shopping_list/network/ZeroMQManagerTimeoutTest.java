@@ -52,11 +52,12 @@ class ZeroMQManagerTimeoutTest {
         db = new DatabaseManager(dbPath);
         HashRing hashRing = new HashRing();
         HashRingNode self = new HashRingNode("self", "localhost", 9000, 3, 1);
-        gossipManager = new GossipManager(self, db, hashRing, new ArrayList<>());
+        Map<String, MembershipEntry> membershipTable = new java.util.HashMap<>();
+        gossipManager = new GossipManager(self, db, hashRing, membershipTable);
 
         // Add target node to membership so markNodeUnresponsive has effect
         HashRingNode target = new HashRingNode("nodeX", "localhost", 9001, 3, 1);
-        gossipManager.addToMembershipTable("nodeX", new MembershipEntry(target, MembershipState.UP, 0));
+        gossipManager.addToMembershipTable("nodeX", new MembershipEntry(target, MembershipState.UP, 0, new ArrayList<>()));
 
         // Create ZeroMQManager instance (do not call start())
         zmq = new ZeroMQManager(self, db, hashRing, gossipManager);

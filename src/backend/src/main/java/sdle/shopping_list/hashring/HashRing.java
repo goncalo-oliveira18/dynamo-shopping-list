@@ -1,11 +1,10 @@
 package sdle.shopping_list.hashring;
 
-import java.util.ArrayList;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Set;
-import java.util.TreeMap;
+import java.util.*;
+import java.util.stream.Collectors;
 
+import sdle.shopping_list.gossip.MembershipEntry;
+import sdle.shopping_list.gossip.MembershipState;
 import sdle.shopping_list.hashring.hasher.MD5NodeHasher;
 import sdle.shopping_list.hashring.hasher.NodeHasher;
 
@@ -48,26 +47,51 @@ public class HashRing {
      * Strategy: Build new structures entirely, then atomic swap.
      * Complexity: O(N * V) where V is virtual nodes.
      */
-    public synchronized void updateNodes(List<HashRingNode> newNodes) {
-        // Build the new ring and list from scratch
-        TreeMap<Integer, HashRingNode> newRing = new TreeMap<>();
-        List<HashRingNode> newNodeList = new ArrayList<>(newNodes);
 
-        for (HashRingNode node : newNodes) {
-            for (int i = 0; i < node.getNumVirtualNodes(); i++) {
-                int hash = hasher.computeHash(node.getNodeId() + "-" + i);
+
+    public void syncRingWithMembership(Map<String, MembershipEntry> membershipTable) {
+        System.out.println("[HASHRING] Syncing with membership table... Total members: " + membershipTable.size());
+        List<HashRingNode> upNodes = membershipTable.values().stream()
+                .filter(e -> e.getState() == MembershipState.UP || e.getState() == MembershipState.SUSPECT)
+                .map(MembershipEntry::getNode)
+                .collect(Collectors.toList());
+
+        TreeMap<Integer, HashRingNode> newRing = new TreeMap<>();
+        List<HashRingNode> newNodeList = new ArrayList<>(upNodes);
+        for (HashRingNode node : upNodes) {
+            MembershipEntry entry = membershipTable.get(node.getNodeId());
+            System.out.println(entry);
+            List<Integer> nodeHashes = entry.getHashes();
+            for (int hash : nodeHashes) {
                 newRing.put(hash, node);
             }
         }
-
-        // Atomic Swap (volatile write)
-        // Readers will switch to the new ring immediately after this line.
         this.ring = newRing;
         this.nodeList = newNodeList;
-
-        System.out.println("[HASHRING] Updated. Physical: " + nodeList.size() + ", Virtual: " + ring.size());
+        System.out.println("[HASHRING] Synced with membership. Physical: " + nodeList.size() + ", Virtual: " + ring.size());
     }
 
+    public List<Integer> generateNodeHashes(HashRingNode node) {
+        List<Integer> hashes = new ArrayList<>();
+        for (int i = 0; i < node.getNumVirtualNodes(); i++) {
+            String vnKey = node.getNodeId() + "-" + UUID.randomUUID();
+            int hash = hasher.computeHash(vnKey);
+            hashes.add(hash);
+        }
+        return hashes;
+    }
+
+
+    public List<Integer> getNodeHashes(String nodeId) {
+        List<Integer> hashes = new ArrayList<>();
+        TreeMap<Integer, HashRingNode> currentRing = this.ring;
+        for (var entry : currentRing.entrySet()) {
+            if (entry.getValue().getNodeId().equals(nodeId)) {
+                hashes.add(entry.getKey());
+            }
+        }
+        return hashes;
+    }
     public HashRingNode getNode(String key) {
         // Capture local reference for consistency
         TreeMap<Integer, HashRingNode> currentRing = this.ring;

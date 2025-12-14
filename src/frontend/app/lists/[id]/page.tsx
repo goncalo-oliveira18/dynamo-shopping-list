@@ -34,6 +34,8 @@ export default function ShoppingListPage() {
 
   const { list, updateList, syncEnabled, setSyncEnabled } = useShoppingList(listId ?? "", replicaId)
 
+  const isDeleted = Boolean(list?.getDeleted())
+
   const itemsMap = useMemo(() => {
     if (!list) {
       return new Map<string, ShoppingListItem>()
@@ -176,160 +178,190 @@ export default function ShoppingListPage() {
                 </span>
               </div>
             </div>
-            <Button
-              variant={syncEnabled ? "outline" : "default"}
-              size="sm"
-              onClick={() => setSyncEnabled((prev) => !prev)}
-              aria-pressed={syncEnabled}
-              className="transition-all"
-            >
-              {syncEnabled ? "Turn Sync Off" : "Turn Sync On"}
-            </Button>
+            <div className="flex items-center gap-2">
+              <Button
+                variant={syncEnabled ? "outline" : "default"}
+                size="sm"
+                onClick={() => setSyncEnabled((prev) => !prev)}
+                aria-pressed={syncEnabled}
+                className="transition-all"
+              >
+                {syncEnabled ? "Turn Sync Off" : "Turn Sync On"}
+              </Button>
+
+              {!isDeleted && (
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  className="bg-destructive text-white hover:bg-destructive/90"
+                  onClick={() => {
+                    // mark the list as deleted in the CRDT; sync/push will happen by the useShoppingList sync loop
+                    updateList((draft) => {
+                      // `deleted` is now a plain boolean on the CRDT instance
+                      if (typeof (draft as any).setDeleted === "function") {
+                        (draft as any).setDeleted(true)
+                      } else {
+                        ;(draft as any).deleted = true
+                      }
+                    })
+                  }}
+                >
+                  Delete
+                </Button>
+              )}
+            </div>
           </CardHeader>
           <CardContent className="space-y-4">
-            <form onSubmit={handleAddItem} className="flex gap-2">
-              <Input
-                type="text"
-                placeholder="Enter item name..."
-                value={inputValue}
-                onChange={(e) => setInputValue(e.target.value)}
-                className="flex-1"
-              />
-              <Input
-                type="number"
-                placeholder="Target"
-                min="1"
-                max="999"
-                value={targetQuantity}
-                onChange={(e) => setTargetQuantity(e.target.value)}
-                className="w-24"
-              />
-              <Button type="submit">Add</Button>
-            </form>
-            {formError && <p className="text-sm text-destructive">{formError}</p>}
-
-            {items.length === 0 ? (
-              <p className="text-center text-muted-foreground py-8">No items yet. Add your first item above!</p>
+            {isDeleted ? (
+              <p className="text-sm text-destructive">This list was permanently deleted</p>
             ) : (
-              <ul className="space-y-2">
-                {items.map(([id, item]) => {
-                  const isCheckbox = item.getItemTypeValue() === ShoppingListItem.ItemType.CHECKBOX
-                  const acquired = item.getAcquiredValue()
-                  const target = item.getTargetValue()
-                  const checked = item.isCheckedValue()
-                  const isQuantityComplete = !isCheckbox && target > 0 && acquired >= target
-                  return (
-                    <li key={id} className="rounded-lg border bg-card p-4">
-                      <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-                        <div className="flex items-center gap-3 min-w-0">
-                          {isCheckbox ? (
-                            <Checkbox
-                              checked={checked}
-                              onCheckedChange={(next) => handleToggleChecked(id, next === true)}
-                              aria-label={`Mark ${id} as complete`}
-                            />
-                          ) : (
-                            <div className="w-5" />
-                          )}
-                          <span
-                            className={`flex-1 truncate text-base font-medium ${
-                              checked || isQuantityComplete
-                                ? "text-muted-foreground line-through"
-                                : "text-foreground"
-                            }`}
-                          >
-                            {id}
-                          </span>
-                        </div>
-                        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
-                          {isCheckbox ? (
-                            <span
-                              className={`text-sm font-medium ${
-                                checked ? "text-emerald-500" : "text-amber-500"
-                              }`}
-                            >
-                              {checked ? "Completed" : "Pending"}
-                            </span>
-                          ) : (
-                            <>
-                              <div className="flex items-center gap-2">
-                                <Button
-                                  variant="outline"
-                                  size="icon"
-                                  onClick={() => handleDecrement(id)}
-                                  disabled={acquired === 0}
-                                  className="h-8 w-8"
-                                  aria-label={`Decrease acquired for ${id}`}
-                                >
-                                  <Minus className="h-3 w-3" />
-                                </Button>
-                                <div className="min-w-16 text-center text-sm font-semibold">
-                                  {acquired}/{target}
-                                </div>
-                                <Button
-                                  variant="outline"
-                                  size="icon"
-                                  onClick={() => handleIncrement(id)}
-                                  disabled={acquired === target}
-                                  className="h-8 w-8"
-                                  aria-label={`Increase acquired for ${id}`}
-                                >
-                                  <Plus className="h-3 w-3" />
-                                </Button>
-                              </div>
-                              <div className="flex items-center gap-2">
-                                <Button
-                                  variant="outline"
-                                  size="icon"
-                                  onClick={() => handleTargetDecrement(id)}
-                                  disabled={target <= 1}
-                                  className="h-8 w-8"
-                                  aria-label={`Decrease target for ${id}`}
-                                >
-                                  <Minus className="h-3 w-3" />
-                                </Button>
-                                <div className="min-w-16 text-center text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                                  Target {target}
-                                </div>
-                                <Button
-                                  variant="outline"
-                                  size="icon"
-                                  onClick={() => handleTargetIncrement(id)}
-                                  className="h-8 w-8"
-                                  aria-label={`Increase target for ${id}`}
-                                >
-                                  <Plus className="h-3 w-3" />
-                                </Button>
-                              </div>
+              <>
+                <form onSubmit={handleAddItem} className="flex gap-2">
+                  <Input
+                    type="text"
+                    placeholder="Enter item name..."
+                    value={inputValue}
+                    onChange={(e) => setInputValue(e.target.value)}
+                    className="flex-1"
+                  />
+                  <Input
+                    type="number"
+                    placeholder="Target"
+                    min="1"
+                    max="999"
+                    value={targetQuantity}
+                    onChange={(e) => setTargetQuantity(e.target.value)}
+                    className="w-24"
+                  />
+                  <Button type="submit">Add</Button>
+                </form>
+
+                {formError && <p className="text-sm text-destructive">{formError}</p>}
+
+                {items.length === 0 ? (
+                  <p className="text-center text-muted-foreground py-8">No items yet. Add your first item above!</p>
+                ) : (
+                  <ul className="space-y-2">
+                    {items.map(([id, item]) => {
+                      const isCheckbox = item.getItemTypeValue() === ShoppingListItem.ItemType.CHECKBOX
+                      const acquired = item.getAcquiredValue()
+                      const target = item.getTargetValue()
+                      const checked = item.isCheckedValue()
+                      const isQuantityComplete = !isCheckbox && target > 0 && acquired >= target
+                      return (
+                        <li key={id} className="rounded-lg border bg-card p-4">
+                          <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+                            <div className="flex items-center gap-3 min-w-0">
+                              {isCheckbox ? (
+                                <Checkbox
+                                  checked={checked}
+                                  onCheckedChange={(next) => handleToggleChecked(id, next === true)}
+                                  aria-label={`Mark ${id} as complete`}
+                                />
+                              ) : (
+                                <div className="w-5" />
+                              )}
                               <span
-                                className={`text-sm font-medium ${
-                                  isQuantityComplete ? "text-emerald-500" : "text-amber-500"
+                                className={`flex-1 truncate text-base font-medium ${
+                                  checked || isQuantityComplete
+                                    ? "text-muted-foreground line-through"
+                                    : "text-foreground"
                                 }`}
                               >
-                                {isQuantityComplete
-                                  ? "Completed"
-                                  : `${Math.max(0, target - acquired)} remaining`}
+                                {id}
                               </span>
-                            </>
-                          )}
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => handleRemoveItem(id)}
-                            aria-label={`Remove ${id}`}
-                          >
-                            <Trash2 className="h-4 w-4 text-muted-foreground hover:text-destructive" />
-                          </Button>
-                        </div>
-                      </div>
-                    </li>
-                  )
-                })}
-              </ul>
-            )}
+                            </div>
+                            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
+                              {isCheckbox ? (
+                                <span
+                                  className={`text-sm font-medium ${
+                                    checked ? "text-emerald-500" : "text-amber-500"
+                                  }`}
+                                >
+                                  {checked ? "Completed" : "Pending"}
+                                </span>
+                              ) : (
+                                <>
+                                  <div className="flex items-center gap-2">
+                                    <Button
+                                      variant="outline"
+                                      size="icon"
+                                      onClick={() => handleDecrement(id)}
+                                      disabled={acquired === 0}
+                                      className="h-8 w-8"
+                                      aria-label={`Decrease acquired for ${id}`}
+                                    >
+                                      <Minus className="h-3 w-3" />
+                                    </Button>
+                                    <div className="min-w-16 text-center text-sm font-semibold">
+                                      {acquired}/{target}
+                                    </div>
+                                    <Button
+                                      variant="outline"
+                                      size="icon"
+                                      onClick={() => handleIncrement(id)}
+                                      disabled={acquired === target}
+                                      className="h-8 w-8"
+                                      aria-label={`Increase acquired for ${id}`}
+                                    >
+                                      <Plus className="h-3 w-3" />
+                                    </Button>
+                                  </div>
+                                  <div className="flex items-center gap-2">
+                                    <Button
+                                      variant="outline"
+                                      size="icon"
+                                      onClick={() => handleTargetDecrement(id)}
+                                      disabled={target <= 1}
+                                      className="h-8 w-8"
+                                      aria-label={`Decrease target for ${id}`}
+                                    >
+                                      <Minus className="h-3 w-3" />
+                                    </Button>
+                                    <div className="min-w-16 text-center text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                                      Target {target}
+                                    </div>
+                                    <Button
+                                      variant="outline"
+                                      size="icon"
+                                      onClick={() => handleTargetIncrement(id)}
+                                      className="h-8 w-8"
+                                      aria-label={`Increase target for ${id}`}
+                                    >
+                                      <Plus className="h-3 w-3" />
+                                    </Button>
+                                  </div>
+                                  <span
+                                    className={`text-sm font-medium ${
+                                      isQuantityComplete ? "text-emerald-500" : "text-amber-500"
+                                    }`}
+                                  >
+                                    {isQuantityComplete
+                                      ? "Completed"
+                                      : `${Math.max(0, target - acquired)} remaining`}
+                                  </span>
+                                </>
+                              )}
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                onClick={() => handleRemoveItem(id)}
+                                aria-label={`Remove ${id}`}
+                              >
+                                <Trash2 className="h-4 w-4 text-muted-foreground hover:text-destructive" />
+                              </Button>
+                            </div>
+                          </div>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                )}
 
-            {items.length > 0 && (
-              <p className="text-sm text-muted-foreground text-center pt-2">Total items: {items.length}</p>
+                {items.length > 0 && (
+                  <p className="text-sm text-muted-foreground text-center pt-2">Total items: {items.length}</p>
+                )}
+              </>
             )}
           </CardContent>
         </Card>

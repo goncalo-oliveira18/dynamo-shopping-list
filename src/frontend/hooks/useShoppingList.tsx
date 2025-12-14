@@ -161,12 +161,16 @@ export function useShoppingList(listId: string, replicaId: number) {
   const pushToServer = useCallback(async (snapshot: ShoppingList) => {
     if (!listId || !syncEnabled) return
     try {
+      const serializable = snapshot.toSerializable()
+     
+      serializable.deleted = Boolean((serializable as any).deleted ?? false)
+
       await fetchWithRouting(listId,
         `/put?key=${encodeURIComponent(listId)}`,
         {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(snapshot.toSerializable()),
+          body: JSON.stringify(serializable),
         }
       )
     } catch (err) {

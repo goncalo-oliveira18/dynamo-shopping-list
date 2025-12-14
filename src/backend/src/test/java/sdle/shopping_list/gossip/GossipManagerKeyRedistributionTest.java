@@ -2,6 +2,7 @@ package sdle.shopping_list.gossip;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -29,6 +30,7 @@ class GossipManagerKeyRedistributionTest {
 
     private DatabaseManager db;
     private HashRing hashRing;
+    private Map<String, MembershipEntry> membershipTable;
     private GossipManager gossipManager;
     private HashRingNode selfNode;
 
@@ -37,11 +39,13 @@ class GossipManagerKeyRedistributionTest {
         String dbPath = tempDir.resolve("test_redistribution.db").toString();
         db = new DatabaseManager(dbPath);
         hashRing = new HashRing();
+        membershipTable = new HashMap<>();
         hashRing.setReplicationFactor(3);
         
         selfNode = new HashRingNode("node1", "localhost", 8080, 150, 1);
-        List<HashRingNode> initialNodes = new ArrayList<>(List.of(selfNode));
-        hashRing.updateNodes(initialNodes);
+        membershipTable.put(selfNode.getNodeId(),
+            new MembershipEntry(selfNode, MembershipState.UP, 1, hashRing.generateNodeHashes(selfNode)));
+        hashRing.syncRingWithMembership(membershipTable);
     }
 
     @AfterEach
@@ -60,9 +64,12 @@ class GossipManagerKeyRedistributionTest {
         HashRingNode node1 = selfNode;
         HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 150, 1);
         HashRingNode node3 = new HashRingNode("node3", "localhost", 8082, 150, 1);
-        
-        List<HashRingNode> seedNodes = List.of(node2, node3);
-        gossipManager = new GossipManager(node1, db, hashRing, seedNodes);
+
+        membershipTable.put(node2.getNodeId(),
+            new MembershipEntry(node2, MembershipState.UP, 1, hashRing.generateNodeHashes(node2)));
+        membershipTable.put(node3.getNodeId(),
+            new MembershipEntry(node3, MembershipState.UP, 1, hashRing.generateNodeHashes(node3)));
+        gossipManager = new GossipManager(node1, db, hashRing, membershipTable);
         
         // Add some keys to the database
         db.put("key1", "{\"value\":\"data1\"}");
@@ -76,7 +83,7 @@ class GossipManagerKeyRedistributionTest {
         
         // Simulate a new node joining (node4)
         HashRingNode node4 = new HashRingNode("node4", "localhost", 8083, 150, 1);
-        MembershipEntry node4Entry = new MembershipEntry(node4, MembershipState.UP, 1);
+        MembershipEntry node4Entry = new MembershipEntry(node4, MembershipState.UP, 1, hashRing.generateNodeHashes(node4));
         
         GossipMessage incomingMsg = new GossipMessage(List.of(node4Entry));
         gossipManager.handleIncomingGossip(incomingMsg, "node4");
@@ -100,8 +107,8 @@ class GossipManagerKeyRedistributionTest {
 
     @Test
     void testApplicationKeysListExcludesMembership() {
-        List<HashRingNode> seedNodes = new ArrayList<>();
-        gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
+
+        gossipManager = new GossipManager(selfNode, db, hashRing, membershipTable);
         
         // Add application keys
         db.put("shopping_list_1", "{\"items\":[\"milk\"]}");
@@ -123,11 +130,13 @@ class GossipManagerKeyRedistributionTest {
     void testKeyNotDeletedIfStillInPreferenceList() throws Exception {
         // Setup: Create a scenario where node1 remains in preference list after new node joins
         HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 150, 1);
-        
-        List<HashRingNode> seedNodes = List.of(node2);
-        List<HashRingNode> initialNodes = new ArrayList<>(List.of(selfNode, node2));
-        hashRing.updateNodes(initialNodes);
-        gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
+
+        membershipTable.put(selfNode.getNodeId(),
+            new MembershipEntry(selfNode, MembershipState.UP, 1, hashRing.generateNodeHashes(selfNode)));
+        membershipTable.put(node2.getNodeId(),
+            new MembershipEntry(node2, MembershipState.UP, 1, hashRing.generateNodeHashes(node2)));
+        hashRing.syncRingWithMembership(membershipTable);
+        gossipManager = new GossipManager(selfNode, db, hashRing, membershipTable);
         
         // Add a key
         String testKey = "test_key";
@@ -140,7 +149,7 @@ class GossipManagerKeyRedistributionTest {
         
         // Add a third node
         HashRingNode node3 = new HashRingNode("node3", "localhost", 8082, 150, 1);
-        MembershipEntry node3Entry = new MembershipEntry(node3, MembershipState.UP, 1);
+        MembershipEntry node3Entry = new MembershipEntry(node3, MembershipState.UP, 1, hashRing.generateNodeHashes(node3));
         
         gossipManager.handleIncomingGossip(new GossipMessage(List.of(node3Entry)), "node3");
         
@@ -172,11 +181,18 @@ class GossipManagerKeyRedistributionTest {
     void testMultipleKeysRedistributedCorrectly() throws Exception {
         // Setup: 2 nodes initially
         HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 150, 1);
-        
-        List<HashRingNode> seedNodes = List.of(node2);
-        List<HashRingNode> initialNodes = new ArrayList<>(List.of(selfNode, node2));
-        hashRing.updateNodes(initialNodes);
-        gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
+
+        membershipTable.put(
+            selfNode.getNodeId(),
+            new MembershipEntry(selfNode, MembershipState.UP, 1, hashRing.generateNodeHashes(selfNode))
+        );
+        membershipTable.put(
+            node2.getNodeId(),
+            new MembershipEntry(node2, MembershipState.UP, 1, hashRing.generateNodeHashes(node2))
+        );
+
+        hashRing.syncRingWithMembership(membershipTable);
+        gossipManager = new GossipManager(selfNode, db, hashRing, membershipTable);
         
         // Add multiple keys
         for (int i = 0; i < 10; i++) {
@@ -192,8 +208,8 @@ class GossipManagerKeyRedistributionTest {
         HashRingNode node3 = new HashRingNode("node3", "localhost", 8082, 150, 1);
         HashRingNode node4 = new HashRingNode("node4", "localhost", 8083, 150, 1);
         
-        MembershipEntry node3Entry = new MembershipEntry(node3, MembershipState.UP, 1);
-        MembershipEntry node4Entry = new MembershipEntry(node4, MembershipState.UP, 1);
+        MembershipEntry node3Entry = new MembershipEntry(node3, MembershipState.UP, 1, hashRing.generateNodeHashes(node3));
+        MembershipEntry node4Entry = new MembershipEntry(node4, MembershipState.UP, 1, hashRing.generateNodeHashes(node4));
         
         gossipManager.handleIncomingGossip(new GossipMessage(List.of(node3Entry, node4Entry)), "node3");
         
@@ -228,8 +244,20 @@ class GossipManagerKeyRedistributionTest {
         
         List<HashRingNode> seedNodes = List.of(node2, node3);
         List<HashRingNode> initialNodes = new ArrayList<>(List.of(selfNode, node2, node3));
-        hashRing.updateNodes(initialNodes);
-        gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
+        membershipTable.put(
+            selfNode.getNodeId(),
+            new MembershipEntry(selfNode, MembershipState.UP, 1, hashRing.generateNodeHashes(selfNode))
+        );
+        membershipTable.put(
+            node2.getNodeId(),
+            new MembershipEntry(node2, MembershipState.UP, 1, hashRing.generateNodeHashes(node2))
+        );
+        membershipTable.put(
+            node3.getNodeId(),
+            new MembershipEntry(node3, MembershipState.UP, 1, hashRing.generateNodeHashes(node3))
+        );
+        hashRing.syncRingWithMembership(membershipTable);
+        gossipManager = new GossipManager(selfNode, db, hashRing, membershipTable);
         
         // Add keys - some will be affected by new node, some won't
         for (int i = 0; i < 20; i++) {
@@ -241,7 +269,7 @@ class GossipManagerKeyRedistributionTest {
         
         // Add a 4th node
         HashRingNode node4 = new HashRingNode("node4", "localhost", 8083, 150, 1);
-        MembershipEntry node4Entry = new MembershipEntry(node4, MembershipState.UP, 1);
+        MembershipEntry node4Entry = new MembershipEntry(node4, MembershipState.UP, 1, hashRing.generateNodeHashes(node4));
         
         gossipManager.handleIncomingGossip(new GossipMessage(List.of(node4Entry)), "node4");
         
@@ -263,8 +291,8 @@ class GossipManagerKeyRedistributionTest {
 
     @Test
     void testGetUpNodesExcludesSuspectAndDown() {
-        List<HashRingNode> seedNodes = new ArrayList<>();
-        gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
+
+        gossipManager = new GossipManager(selfNode, db, hashRing, membershipTable);
         
         // Add nodes in different states
         HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 150, 1);
@@ -272,11 +300,11 @@ class GossipManagerKeyRedistributionTest {
         HashRingNode node4 = new HashRingNode("node4", "localhost", 8083, 150, 1);
         
         gossipManager.addToMembershipTable("node2", 
-            new MembershipEntry(node2, MembershipState.UP, 1));
+            new MembershipEntry(node2, MembershipState.UP, 1, hashRing.generateNodeHashes(node2)));
         gossipManager.addToMembershipTable("node3", 
-            new MembershipEntry(node3, MembershipState.SUSPECT, 1));
+            new MembershipEntry(node3, MembershipState.SUSPECT, 1, hashRing.generateNodeHashes(node3)));
         gossipManager.addToMembershipTable("node4", 
-            new MembershipEntry(node4, MembershipState.DOWN, 1));
+            new MembershipEntry(node4, MembershipState.DOWN, 1, hashRing.generateNodeHashes(node4)));
         
         List<HashRingNode> upNodes = gossipManager.getUpNodes();
         
@@ -292,9 +320,16 @@ class GossipManagerKeyRedistributionTest {
     void testHashRingUpdatedBeforeKeyRedistribution() throws Exception {
         // This test ensures the hash ring is updated before key redistribution logic runs
         HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 150, 1);
-        
-        List<HashRingNode> seedNodes = List.of(node2);
-        gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
+
+        membershipTable.put(
+            selfNode.getNodeId(),
+            new MembershipEntry(selfNode, MembershipState.UP, 1, hashRing.generateNodeHashes(selfNode))
+        );
+        membershipTable.put(
+            node2.getNodeId(),
+            new MembershipEntry(node2, MembershipState.UP, 1, hashRing.generateNodeHashes(node2))
+        );
+        gossipManager = new GossipManager(selfNode, db, hashRing, membershipTable);
         
         // Initial hash ring should have 2 nodes
         assertEquals(2, gossipManager.getUpNodes().size());
@@ -304,7 +339,7 @@ class GossipManagerKeyRedistributionTest {
         
         // Add node3
         HashRingNode node3 = new HashRingNode("node3", "localhost", 8082, 150, 1);
-        MembershipEntry node3Entry = new MembershipEntry(node3, MembershipState.UP, 1);
+        MembershipEntry node3Entry = new MembershipEntry(node3, MembershipState.UP, 1, hashRing.generateNodeHashes(node3));
         
         gossipManager.handleIncomingGossip(new GossipMessage(List.of(node3Entry)), "node3");
         
@@ -320,11 +355,13 @@ class GossipManagerKeyRedistributionTest {
     void testNewNodeReceivesOnlyRelevantKeys() throws Exception {
         // Setup: 2 nodes initially
         HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 150, 1);
-        
-        List<HashRingNode> seedNodes = List.of(node2);
-        List<HashRingNode> initialNodes = new ArrayList<>(List.of(selfNode, node2));
-        hashRing.updateNodes(initialNodes);
-        gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
+
+        membershipTable.put(
+            node2.getNodeId(),
+            new MembershipEntry(node2, MembershipState.UP, 1, hashRing.generateNodeHashes(node2))
+        );
+        hashRing.syncRingWithMembership(membershipTable);
+        gossipManager = new GossipManager(selfNode, db, hashRing, membershipTable);
         
         // Add keys that hash to different positions
         db.put("key_a", "{\"value\":\"data_a\"}");
@@ -344,7 +381,7 @@ class GossipManagerKeyRedistributionTest {
         
         // Add node3
         HashRingNode node3 = new HashRingNode("node3", "localhost", 8082, 150, 1);
-        MembershipEntry node3Entry = new MembershipEntry(node3, MembershipState.UP, 1);
+        MembershipEntry node3Entry = new MembershipEntry(node3, MembershipState.UP, 1, hashRing.generateNodeHashes(node3));
         
         gossipManager.handleIncomingGossip(new GossipMessage(List.of(node3Entry)), "node3");
         
@@ -372,12 +409,11 @@ class GossipManagerKeyRedistributionTest {
     @Test
     void testEmptyDatabaseDoesNotCauseErrors() throws Exception {
         // Start with empty database
-        List<HashRingNode> seedNodes = new ArrayList<>();
-        gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
+        gossipManager = new GossipManager(selfNode, db, hashRing, membershipTable);
         
         // Add a new node (should not cause errors even with empty DB)
         HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 150, 1);
-        MembershipEntry node2Entry = new MembershipEntry(node2, MembershipState.UP, 1);
+        MembershipEntry node2Entry = new MembershipEntry(node2, MembershipState.UP, 1, hashRing.generateNodeHashes(node2));
         
         // This should not throw any exceptions
         gossipManager.handleIncomingGossip(new GossipMessage(List.of(node2Entry)), "node2");

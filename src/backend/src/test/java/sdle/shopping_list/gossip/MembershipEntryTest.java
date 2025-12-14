@@ -8,12 +8,14 @@ import org.junit.jupiter.api.Test;
 
 import sdle.shopping_list.hashring.HashRingNode;
 
+import java.util.ArrayList;
+
 class MembershipEntryTest {
 
     @Test
     void testIncrementHeartbeat() {
         HashRingNode node = new HashRingNode("node1", "localhost", 8080, 3, 1);
-        MembershipEntry entry = new MembershipEntry(node, MembershipState.UP, 0);
+        MembershipEntry entry = new MembershipEntry(node, MembershipState.UP, 0, new ArrayList<>());
         
         long initialHeartbeat = entry.getHeartbeat();
         long initialTimestamp = entry.getLastUpdated();
@@ -27,8 +29,8 @@ class MembershipEntryTest {
     @Test
     void testIsNewerThanWithHigherHeartbeat() {
         HashRingNode node = new HashRingNode("node1", "localhost", 8080, 3, 1);
-        MembershipEntry entry1 = new MembershipEntry(node, MembershipState.UP, 5);
-        MembershipEntry entry2 = new MembershipEntry(node, MembershipState.UP, 3);
+        MembershipEntry entry1 = new MembershipEntry(node, MembershipState.UP, 5, new ArrayList<>());
+        MembershipEntry entry2 = new MembershipEntry(node, MembershipState.UP, 3, new ArrayList<>());
         
         assertTrue(entry1.isNewerThan(entry2));
         assertFalse(entry2.isNewerThan(entry1));
@@ -37,9 +39,9 @@ class MembershipEntryTest {
     @Test
     void testIsNewerThanWithSameHeartbeatDifferentStates() {
         HashRingNode node = new HashRingNode("node1", "localhost", 8080, 3, 1);
-        MembershipEntry upEntry = new MembershipEntry(node, MembershipState.UP, 5);
-        MembershipEntry suspectEntry = new MembershipEntry(node, MembershipState.SUSPECT, 5);
-        MembershipEntry leavingEntry = new MembershipEntry(node, MembershipState.LEAVING, 5);
+        MembershipEntry upEntry = new MembershipEntry(node, MembershipState.UP, 5, new ArrayList<>());
+        MembershipEntry suspectEntry = new MembershipEntry(node, MembershipState.SUSPECT, 5, new ArrayList<>());
+        MembershipEntry leavingEntry = new MembershipEntry(node, MembershipState.LEAVING, 5, new ArrayList<>());
         
         // UP (ordinal 0) < SUSPECT (ordinal 1) < LEAVING (ordinal 2)
         assertTrue(upEntry.isNewerThan(suspectEntry));
@@ -50,7 +52,7 @@ class MembershipEntryTest {
     @Test
     void testIsNewerThanWithNull() {
         HashRingNode node = new HashRingNode("node1", "localhost", 8080, 3, 1);
-        MembershipEntry entry = new MembershipEntry(node, MembershipState.UP, 0);
+        MembershipEntry entry = new MembershipEntry(node, MembershipState.UP, 0, new ArrayList<>());
         
         assertTrue(entry.isNewerThan(null));
     }
@@ -58,7 +60,7 @@ class MembershipEntryTest {
     @Test
     void testFailureCount() {
         HashRingNode node = new HashRingNode("node1", "localhost", 8080, 3, 1);
-        MembershipEntry entry = new MembershipEntry(node, MembershipState.UP, 0);
+        MembershipEntry entry = new MembershipEntry(node, MembershipState.UP, 0, new ArrayList<>());
         
         assertEquals(0, entry.getFailureCount());
         
@@ -76,7 +78,7 @@ class MembershipEntryTest {
     @Test
     void testJsonSerialization() {
         HashRingNode node = new HashRingNode("node1", "localhost", 8080, 3, 1);
-        MembershipEntry entry = new MembershipEntry(node, MembershipState.UP, 42);
+        MembershipEntry entry = new MembershipEntry(node, MembershipState.UP, 42, new ArrayList<>());
         
         String json = entry.toJson();
         assertNotNull(json);
@@ -93,7 +95,7 @@ class MembershipEntryTest {
     @Test
     void testToString() {
         HashRingNode node = new HashRingNode("node1", "localhost", 8080, 3, 1);
-        MembershipEntry entry = new MembershipEntry(node, MembershipState.SUSPECT, 10);
+        MembershipEntry entry = new MembershipEntry(node, MembershipState.SUSPECT, 10, new ArrayList<>());
         
         String str = entry.toString();
         assertTrue(str.contains("node1"));

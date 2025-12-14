@@ -1,10 +1,12 @@
 package sdle.shopping_list.gossip;
 
+import java.util.List;
+
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.ObjectMapper;
-
 import com.fasterxml.jackson.dataformat.smile.databind.SmileMapper;
+
 import sdle.shopping_list.hashring.HashRingNode;
 
 /**
@@ -21,13 +23,16 @@ public class MembershipEntry {
     private long lastUpdated; // System timestamp for local tracking
     @JsonProperty("failureCount")
     private int failureCount = 0; // Count of consecutive failures
+    @JsonProperty("hashes")
+    private List<Integer> hashes;
 
     @JsonCreator
-    public MembershipEntry(@JsonProperty("node") HashRingNode node,@JsonProperty("state") MembershipState state,@JsonProperty("heartbeat") long heartbeat) {
+    public MembershipEntry(@JsonProperty("node") HashRingNode node,@JsonProperty("state") MembershipState state,@JsonProperty("heartbeat") long heartbeat, @JsonProperty("hashes") List<Integer> hashes) {
         this.node = node;
         this.state = state;
         this.heartbeat = heartbeat;
         this.lastUpdated = System.currentTimeMillis();
+        this.hashes = hashes;
     }
 
     // Getters and setters
@@ -42,6 +47,9 @@ public class MembershipEntry {
     
     public long getLastUpdated() { return lastUpdated; }
     public void setLastUpdated(long lastUpdated) { this.lastUpdated = lastUpdated; }
+
+    public List<Integer> getHashes() { return hashes; }
+    public void setHashes(List<Integer> hashes) { this.hashes = hashes; }
 
     public int getFailureCount() { return failureCount; }
     public void incrementFailure() { failureCount++; }
@@ -64,8 +72,11 @@ public class MembershipEntry {
         if (this.heartbeat != other.heartbeat) {
             return this.heartbeat > other.heartbeat;
         }
-        // If heartbeats are equal, prefer UP > SUSPECT > LEAVING
-        return this.state.ordinal() < other.state.ordinal();
+        // If heartbeats are equal, prefer UP > SUSPECT > LEAVING > DOWN > LOADED_FROM_DB
+        if (this.state != other.state) {
+            return this.state.ordinal() < other.state.ordinal();
+        }
+        return this.hashes.size() > other.hashes.size();
     }
 
     public String toJson() {
@@ -109,6 +120,6 @@ public class MembershipEntry {
     @Override
     public String toString() {
         return "MembershipEntry{nodeId=" + node.getNodeId() + 
-               ", state=" + state + ", heartbeat=" + heartbeat + "}";
+               ", state=" + state + ", heartbeat=" + heartbeat + ", hashes=" + hashes + "}";
     }
 }

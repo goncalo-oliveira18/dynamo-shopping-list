@@ -2,6 +2,7 @@ package sdle.shopping_list.gossip;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -25,6 +26,7 @@ class GossipManagerTest {
 
     private DatabaseManager db;
     private HashRing hashRing;
+    private Map<String, MembershipEntry> membershipTable;
     private GossipManager gossipManager;
     private HashRingNode selfNode;
 
@@ -33,8 +35,12 @@ class GossipManagerTest {
         String dbPath = tempDir.resolve("test.db").toString();
         db = new DatabaseManager(dbPath);
         hashRing = new HashRing();
+        membershipTable = new HashMap<>();
         
         selfNode = new HashRingNode("node1", "localhost", 8080, 3, 1);
+        membershipTable.put(
+            selfNode.getNodeId(),
+            new MembershipEntry(selfNode, MembershipState.UP, 0, hashRing.generateNodeHashes(selfNode)));
     }
 
     @AfterEach
@@ -49,8 +55,7 @@ class GossipManagerTest {
 
     @Test
     void testInitializationWithNoSeeds() {
-        List<HashRingNode> seedNodes = new ArrayList<>();
-        gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
+        gossipManager = new GossipManager(selfNode, db, hashRing, membershipTable);
         
         Map<String, MembershipEntry> membership = gossipManager.getMembershipTable();
         
@@ -65,8 +70,15 @@ class GossipManagerTest {
         HashRingNode seed1 = new HashRingNode("seed1", "localhost", 8081, 3, 1);
         HashRingNode seed2 = new HashRingNode("seed2", "localhost", 8082, 3, 1);
         
-        List<HashRingNode> seedNodes = List.of(seed1, seed2);
-        gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
+
+        membershipTable.put(
+            seed1.getNodeId(),
+            new MembershipEntry(seed1, MembershipState.UP, 0, hashRing.generateNodeHashes(seed1)));
+        membershipTable.put(
+            seed2.getNodeId(),
+            new MembershipEntry(seed2, MembershipState.UP, 0, hashRing.generateNodeHashes(seed2)));
+
+        gossipManager = new GossipManager(selfNode, db, hashRing, membershipTable);
         
         Map<String, MembershipEntry> membership = gossipManager.getMembershipTable();
         
@@ -83,8 +95,7 @@ class GossipManagerTest {
     @Test
     void testSelfNotIncludedInSeeds() {
         // Self node is in seed list (should be ignored)
-        List<HashRingNode> seedNodes = List.of(selfNode);
-        gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
+        gossipManager = new GossipManager(selfNode, db, hashRing, membershipTable);
         
         Map<String, MembershipEntry> membership = gossipManager.getMembershipTable();
         
@@ -95,12 +106,12 @@ class GossipManagerTest {
 
     @Test
     void testHandleIncomingGossipNewNode() throws Exception {
-        List<HashRingNode> seedNodes = new ArrayList<>();
-        gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
+
+        gossipManager = new GossipManager(selfNode, db, hashRing, membershipTable);
         
         // Create incoming gossip with a new node
         HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 3, 1);
-        MembershipEntry entry2 = new MembershipEntry(node2, MembershipState.UP, 1);
+        MembershipEntry entry2 = new MembershipEntry(node2, MembershipState.UP, 1, hashRing.generateNodeHashes(node2));
         
         List<MembershipEntry> incomingMembers = List.of(entry2);
         GossipMessage incomingMsg = new GossipMessage(incomingMembers);
@@ -122,19 +133,18 @@ class GossipManagerTest {
 
     @Test
     void testHandleIncomingGossipUpdateHeartbeat() throws Exception {
-        List<HashRingNode> seedNodes = new ArrayList<>();
-        gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
+        gossipManager = new GossipManager(selfNode, db, hashRing, membershipTable);
         assertEquals(1, gossipManager.getMembershipTable().size());
         // Add node2 manually with heartbeat 1
         HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 3, 1);
-        MembershipEntry entry2 = new MembershipEntry(node2, MembershipState.UP, 0);
+        MembershipEntry entry2 = new MembershipEntry(node2, MembershipState.UP, 0, hashRing.generateNodeHashes(node2));
         gossipManager.addToMembershipTable("node2", entry2);
 
         assertEquals(2, gossipManager.getMembershipTable().size());
         assertTrue(gossipManager.getMembershipTable().containsKey("node2"));
 
         // Receive gossip with higher heartbeat
-        MembershipEntry updatedEntry = new MembershipEntry(node2, MembershipState.UP, 5);
+        MembershipEntry updatedEntry = new MembershipEntry(node2, MembershipState.UP, 5, hashRing.generateNodeHashes(node2));
         GossipMessage incomingMsg = new GossipMessage(List.of(updatedEntry));
         
         gossipManager.handleIncomingGossip(incomingMsg, "node2");
@@ -145,16 +155,16 @@ class GossipManagerTest {
 
     @Test
     void testHandleIncomingGossipIgnoreOlderHeartbeat() throws Exception {
-        List<HashRingNode> seedNodes = new ArrayList<>();
-        gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
+
+        gossipManager = new GossipManager(selfNode, db, hashRing, membershipTable);
         
         // Add node2 with heartbeat 5
         HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 3, 1);
-        MembershipEntry entry2 = new MembershipEntry(node2, MembershipState.UP, 5);
+        MembershipEntry entry2 = new MembershipEntry(node2, MembershipState.UP, 5, hashRing.generateNodeHashes(node2));
         gossipManager.addToMembershipTable("node2", entry2);
         
         // Receive gossip with lower heartbeat (should be ignored)
-        MembershipEntry olderEntry = new MembershipEntry(node2, MembershipState.SUSPECT, 3);
+        MembershipEntry olderEntry = new MembershipEntry(node2, MembershipState.SUSPECT, 3, hashRing.generateNodeHashes(node2));
         GossipMessage incomingMsg = new GossipMessage(List.of(olderEntry));
         
         gossipManager.handleIncomingGossip(incomingMsg, "node2");
@@ -166,18 +176,17 @@ class GossipManagerTest {
 
     @Test
     void testHandleIncomingGossipPromoteSuspectToUp() throws Exception {
-        List<HashRingNode> seedNodes = new ArrayList<>();
-        gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
+        gossipManager = new GossipManager(selfNode, db, hashRing, membershipTable);
         MockZeroMQManager mockZmq = new MockZeroMQManager();
         gossipManager.setZmqManager(mockZmq);
         // Add node2 as SUSPECT
         HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 3, 1);
-        MembershipEntry entry2 = new MembershipEntry(node2, MembershipState.SUSPECT, 5);
+        MembershipEntry entry2 = new MembershipEntry(node2, MembershipState.SUSPECT, 5, hashRing.generateNodeHashes(node2));
         gossipManager.addToMembershipTable("node2", entry2);
         
         // Receive gossip from node2 with itself as UP in the message
         // (node2 sends its own membership table which includes itself as UP)
-        MembershipEntry node2SelfEntry = new MembershipEntry(node2, MembershipState.UP, 10);
+        MembershipEntry node2SelfEntry = new MembershipEntry(node2, MembershipState.UP, 10, hashRing.generateNodeHashes(node2));
         gossipManager.handleIncomingGossip(new GossipMessage(List.of(node2SelfEntry)), "node2");
         
         Map<String, MembershipEntry> membership = gossipManager.getMembershipTable();
@@ -186,11 +195,11 @@ class GossipManagerTest {
 
     @Test
     void testHandleIncomingGossipNotDemotingSelf() {
-        List<HashRingNode> seedNodes = new ArrayList<>();
-        gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
+
+        gossipManager = new GossipManager(selfNode, db, hashRing, membershipTable);
         
         // Create gossip containing self node with different heartbeat and state
-        MembershipEntry selfEntry = new MembershipEntry(selfNode, MembershipState.SUSPECT, 999);
+        MembershipEntry selfEntry = new MembershipEntry(selfNode, MembershipState.SUSPECT, 999, hashRing.generateNodeHashes(selfNode));
         GossipMessage incomingMsg = new GossipMessage(List.of(selfEntry));
         
         gossipManager.handleIncomingGossip(incomingMsg, "node2");
@@ -205,17 +214,17 @@ class GossipManagerTest {
 
     @Test
     void testGetUpNodes() {
-        List<HashRingNode> seedNodes = new ArrayList<>();
-        gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
+
+        gossipManager = new GossipManager(selfNode, db, hashRing, membershipTable);
         
         // Add various nodes in different states
         HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 3, 1);
         HashRingNode node3 = new HashRingNode("node3", "localhost", 8082, 3, 1);
         HashRingNode node4 = new HashRingNode("node4", "localhost", 8083, 3, 1);
         
-        gossipManager.addToMembershipTable("node2", new MembershipEntry(node2, MembershipState.UP, 1));
-        gossipManager.addToMembershipTable("node3", new MembershipEntry(node3, MembershipState.SUSPECT, 1));
-        gossipManager.addToMembershipTable("node4", new MembershipEntry(node4, MembershipState.DOWN, 1));
+        gossipManager.addToMembershipTable("node2", new MembershipEntry(node2, MembershipState.UP, 1, hashRing.generateNodeHashes(node2)));
+        gossipManager.addToMembershipTable("node3", new MembershipEntry(node3, MembershipState.SUSPECT, 1, hashRing.generateNodeHashes(node3)));
+        gossipManager.addToMembershipTable("node4", new MembershipEntry(node4, MembershipState.DOWN, 1, hashRing.generateNodeHashes(node4)));
         
         List<HashRingNode> upNodes = gossipManager.getUpNodes();
         
@@ -229,12 +238,12 @@ class GossipManagerTest {
 
     @Test
     void testPersistenceToDatabase() {
-        List<HashRingNode> seedNodes = new ArrayList<>();
-        gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
+
+        gossipManager = new GossipManager(selfNode, db, hashRing, membershipTable);
         
         // Add a node
         HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 3, 1);
-        MembershipEntry entry2 = new MembershipEntry(node2, MembershipState.UP, 1);
+        MembershipEntry entry2 = new MembershipEntry(node2, MembershipState.UP, 1, hashRing.generateNodeHashes(node2));
         GossipMessage incomingMsg = new GossipMessage(List.of(entry2));
         
         gossipManager.handleIncomingGossip(incomingMsg, "node2");
@@ -247,33 +256,22 @@ class GossipManagerTest {
         assertEquals("node2", stored.getNode().getNodeId());
         assertEquals(MembershipState.UP, stored.getState());
     }
-    @Test
-    void testLoadingFromDatabaseMarksAsLoadedFromDB() {
-        // Pre-populate database with membership entries
-        HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 3, 1);
-        MembershipEntry entry2 = new MembershipEntry(node2, MembershipState.UP, 5);
-        db.putMembership("node2", entry2.toJson());
-        
-        List<HashRingNode> seedNodes = new ArrayList<>();
-        gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
-        
-        Map<String, MembershipEntry> membership = gossipManager.getMembershipTable();
-        
-        // node2 should be loaded as LOADED_FROM_DB (not UP or SUSPECT)
-        assertTrue(membership.containsKey("node2"));
-        assertEquals(MembershipState.LOADED_FROM_DB, membership.get("node2").getState());
-    }
+
 
     @Test
     void testSeedNodesOverrideDatabaseEntries() {
         // Pre-populate database with node2 as SUSPECT
         HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 3, 1);
-        MembershipEntry entry2 = new MembershipEntry(node2, MembershipState.SUSPECT, 5);
+        MembershipEntry entry2 = new MembershipEntry(node2, MembershipState.SUSPECT, 5, hashRing.generateNodeHashes(node2));
         db.putMembership("node2", entry2.toJson());
         
         // But include node2 in seed nodes
-        List<HashRingNode> seedNodes = List.of(node2);
-        gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
+
+        membershipTable.put(
+            node2.getNodeId(),
+            new MembershipEntry(node2, MembershipState.UP, 0, hashRing.generateNodeHashes(node2)));
+
+        gossipManager = new GossipManager(selfNode, db, hashRing,membershipTable );
         
         Map<String, MembershipEntry> membership = gossipManager.getMembershipTable();
         
@@ -285,11 +283,11 @@ class GossipManagerTest {
     void testDownNodesIgnoredFromDatabase() {
         // Pre-populate database with DOWN node
         HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 3, 1);
-        MembershipEntry entry2 = new MembershipEntry(node2, MembershipState.DOWN, 5);
+        MembershipEntry entry2 = new MembershipEntry(node2, MembershipState.DOWN, 5, hashRing.generateNodeHashes(node2));
         db.putMembership("node2", entry2.toJson());
         
-        List<HashRingNode> seedNodes = new ArrayList<>();
-        gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
+
+        gossipManager = new GossipManager(selfNode, db, hashRing, membershipTable);
         
         Map<String, MembershipEntry> membership = gossipManager.getMembershipTable();
         
@@ -302,11 +300,11 @@ class GossipManagerTest {
     void testLeavingNodesIgnoredFromDatabase() {
         // Pre-populate database with LEAVING node
         HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 3, 1);
-        MembershipEntry entry2 = new MembershipEntry(node2, MembershipState.LEAVING, 5);
+        MembershipEntry entry2 = new MembershipEntry(node2, MembershipState.LEAVING, 5, hashRing.generateNodeHashes(node2));
         db.putMembership("node2", entry2.toJson());
         
-        List<HashRingNode> seedNodes = new ArrayList<>();
-        gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
+
+        gossipManager = new GossipManager(selfNode, db, hashRing, membershipTable);
         
         Map<String, MembershipEntry> membership = gossipManager.getMembershipTable();
         
@@ -317,12 +315,12 @@ class GossipManagerTest {
 
     @Test
     void testUpdateMembershipState() {
-        List<HashRingNode> seedNodes = new ArrayList<>();
-        gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
+
+        gossipManager = new GossipManager(selfNode, db, hashRing, membershipTable);
         
         // Add node2
         HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 3, 1);
-        MembershipEntry entry2 = new MembershipEntry(node2, MembershipState.UP, 5);
+        MembershipEntry entry2 = new MembershipEntry(node2, MembershipState.UP, 5, hashRing.generateNodeHashes(node2));
         gossipManager.addToMembershipTable("node2", entry2);
         
         // Update state to SUSPECT
@@ -341,16 +339,16 @@ class GossipManagerTest {
 
     @Test
     void testPromotingDownToUp() {
-        List<HashRingNode> seedNodes = new ArrayList<>();
-        gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
+
+        gossipManager = new GossipManager(selfNode, db, hashRing, membershipTable);
         
         // Add node2 as DOWN
         HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 3, 1);
-        MembershipEntry entry2 = new MembershipEntry(node2, MembershipState.DOWN, 5);
+        MembershipEntry entry2 = new MembershipEntry(node2, MembershipState.DOWN, 5, hashRing.generateNodeHashes(node2));
         gossipManager.addToMembershipTable("node2", entry2);
         
         // Receive gossip from node2 with itself as UP (it's alive and sending gossip!)
-        MembershipEntry node2SelfEntry = new MembershipEntry(node2, MembershipState.UP, 10);
+        MembershipEntry node2SelfEntry = new MembershipEntry(node2, MembershipState.UP, 10, hashRing.generateNodeHashes(node2));
         gossipManager.handleIncomingGossip(new GossipMessage(List.of(node2SelfEntry)), "node2");
         
         // Should be promoted to UP
@@ -360,8 +358,8 @@ class GossipManagerTest {
 
     @Test
     void testMergingMultipleNodesAtOnce() {
-        List<HashRingNode> seedNodes = new ArrayList<>();
-        gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
+
+        gossipManager = new GossipManager(selfNode, db, hashRing, membershipTable);
         
         // Create gossip with multiple new nodes
         HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 3, 1);
@@ -369,9 +367,9 @@ class GossipManagerTest {
         HashRingNode node4 = new HashRingNode("node4", "localhost", 8083, 3, 1);
         
         List<MembershipEntry> entries = List.of(
-            new MembershipEntry(node2, MembershipState.UP, 1),
-            new MembershipEntry(node3, MembershipState.UP, 1),
-            new MembershipEntry(node4, MembershipState.UP, 1)
+            new MembershipEntry(node2, MembershipState.UP, 1, hashRing.generateNodeHashes(node2)),
+            new MembershipEntry(node3, MembershipState.UP, 1, hashRing.generateNodeHashes(node3)),
+            new MembershipEntry(node4, MembershipState.UP, 1, hashRing.generateNodeHashes(node4))
         );
         
         GossipMessage msg = new GossipMessage(entries);
@@ -388,8 +386,8 @@ class GossipManagerTest {
 
     @Test
     void testApplicationKeysAreNotAffectedByMembershipKeys() {
-        List<HashRingNode> seedNodes = new ArrayList<>();
-        gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
+
+        gossipManager = new GossipManager(selfNode, db, hashRing, membershipTable);
         
         // Add application keys
         db.put("shopping_list_1", "{\"items\":[]}");
@@ -397,7 +395,7 @@ class GossipManagerTest {
         
         // Membership operations shouldn't affect application keys
         HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 3, 1);
-        MembershipEntry entry2 = new MembershipEntry(node2, MembershipState.UP, 1);
+        MembershipEntry entry2 = new MembershipEntry(node2, MembershipState.UP, 1, hashRing.generateNodeHashes(node2));
         
         GossipMessage msg = new GossipMessage(List.of(entry2));
         gossipManager.handleIncomingGossip(msg, "node2");
@@ -415,12 +413,12 @@ class GossipManagerTest {
 
     @Test
     void testMembershipPersistence() {
-        List<HashRingNode> seedNodes = new ArrayList<>();
-        gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
+
+        gossipManager = new GossipManager(selfNode, db, hashRing, membershipTable);
         
         // Add node2
         HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 3, 1);
-        MembershipEntry entry2 = new MembershipEntry(node2, MembershipState.UP, 1);
+        MembershipEntry entry2 = new MembershipEntry(node2, MembershipState.UP, 1, hashRing.generateNodeHashes(node2));
         
         gossipManager.handleIncomingGossip(new GossipMessage(List.of(entry2)), "node2");
         
@@ -435,8 +433,8 @@ class GossipManagerTest {
 
     @Test
     void testSelfNodeAlwaysUp() {
-        List<HashRingNode> seedNodes = new ArrayList<>();
-        gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
+
+        gossipManager = new GossipManager(selfNode, db, hashRing, membershipTable);
         
         Map<String, MembershipEntry> membership = gossipManager.getMembershipTable();
         
@@ -445,7 +443,7 @@ class GossipManagerTest {
         assertEquals(MembershipState.UP, membership.get("node1").getState());
         
         // Try to add self as SUSPECT through gossip (should be ignored)
-        MembershipEntry suspectSelf = new MembershipEntry(selfNode, MembershipState.SUSPECT, 999);
+        MembershipEntry suspectSelf = new MembershipEntry(selfNode, MembershipState.SUSPECT, 999, hashRing.generateNodeHashes(selfNode));
         gossipManager.handleIncomingGossip(new GossipMessage(List.of(suspectSelf)), "node2");
         
         // Self should still be UP
@@ -454,12 +452,12 @@ class GossipManagerTest {
 
     @Test
     void testFailureBasedStateTransitions() {
-        List<HashRingNode> seedNodes = new ArrayList<>();
-        gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
+
+        gossipManager = new GossipManager(selfNode, db, hashRing, membershipTable);
 
         // Add node2 as UP
         HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 3, 1);
-        MembershipEntry entry2 = new MembershipEntry(node2, MembershipState.UP, 0);
+        MembershipEntry entry2 = new MembershipEntry(node2, MembershipState.UP, 0, hashRing.generateNodeHashes(node2));
         gossipManager.addToMembershipTable("node2", entry2);
 
         // First failure should move UP -> SUSPECT (threshold = 1)
@@ -479,8 +477,8 @@ class GossipManagerTest {
 
     @Test
     void testMarkNodeResponsiveResetsFailureAndPromotes() throws Exception {
-        List<HashRingNode> seedNodes = new ArrayList<>();
-        gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
+
+        gossipManager = new GossipManager(selfNode, db, hashRing, membershipTable);
         
         // Set a mock ZMQ manager to avoid NPE
         MockZeroMQManager mockZmq = new MockZeroMQManager();
@@ -488,7 +486,7 @@ class GossipManagerTest {
 
         // Add node2 as SUSPECT with failures
         HashRingNode node2 = new HashRingNode("node2", "localhost", 8081, 3, 1);
-        MembershipEntry entry2 = new MembershipEntry(node2, MembershipState.SUSPECT, 0);
+        MembershipEntry entry2 = new MembershipEntry(node2, MembershipState.SUSPECT, 0, hashRing.generateNodeHashes(node2));
         gossipManager.addToMembershipTable("node2", entry2);
 
         // Simulate some failures
@@ -507,8 +505,8 @@ class GossipManagerTest {
 
     @Test
     void testMarkUnresponsiveIgnoredForSelf() {
-        List<HashRingNode> seedNodes = new ArrayList<>();
-        gossipManager = new GossipManager(selfNode, db, hashRing, seedNodes);
+
+        gossipManager = new GossipManager(selfNode, db, hashRing, membershipTable);
 
         // Try marking self unresponsive - should be ignored
         gossipManager.markNodeUnresponsive("node1");

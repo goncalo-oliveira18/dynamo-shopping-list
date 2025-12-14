@@ -14,7 +14,7 @@ public class ShoppingList implements Mergeable<ShoppingList> {
     private ShoppingListItemMap<String> shoppingListItems;
 
     @JsonProperty("deleted")
-    private LWWRegister<Boolean> deleted; // to mark the shopping list as deleted
+    private Boolean deleted; 
 
     @JsonProperty("replicaId")
     private Integer replicaId;
@@ -23,7 +23,7 @@ public class ShoppingList implements Mergeable<ShoppingList> {
     @JsonCreator
     public ShoppingList(@JsonProperty("id") String id,
                         @JsonProperty("shoppingListItems") ShoppingListItemMap<String> shoppingListItems,
-                        @JsonProperty("deleted") LWWRegister<Boolean> deleted, @JsonProperty("replicaId") Integer replicaId) {
+                        @JsonProperty("deleted") Boolean deleted, @JsonProperty("replicaId") Integer replicaId) {
         this.id = id;
         this.shoppingListItems =  shoppingListItems;
         this.deleted = deleted;
@@ -34,13 +34,13 @@ public class ShoppingList implements Mergeable<ShoppingList> {
     public ShoppingList(String id, Integer replicaId) {
         this.id = id;
         this.shoppingListItems = new ShoppingListItemMap<>(replicaId);
-        this.deleted = new LWWRegister<>(false);
+        this.deleted = false;
         this.replicaId = replicaId;
     }
 
     public String getId() { return id; }
     public ShoppingListItemMap<String> getShoppingListItems() { return shoppingListItems; }
-    public LWWRegister<Boolean> getDeleted() { return deleted; }
+    public Boolean getDeleted() { return deleted; }
     public Integer getReplicaId() {
         return replicaId;
     }
@@ -48,7 +48,7 @@ public class ShoppingList implements Mergeable<ShoppingList> {
     // merge must combine AWMap and LWW register using their merge rules
     public void merge(ShoppingList other) {
         this.shoppingListItems.merge(other.shoppingListItems);
-        this.deleted.merge(other.deleted);
+        this.deleted = this.deleted || other.deleted;
     }
 
         public String toJson() throws Exception {

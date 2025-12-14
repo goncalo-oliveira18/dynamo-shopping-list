@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation"
 import { useCallback, useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { listListSnapshots, type StoredListRecord } from "@/lib/storage/shoppingListStore"
+import { listListSnapshots, deleteListSnapshot, type StoredListRecord } from "@/lib/storage/shoppingListStore"
 
 export default function Home() {
   const router = useRouter()
@@ -97,9 +97,25 @@ export default function Home() {
                         <p className="truncate text-sm font-medium">{record.id}</p>
                         <p className="text-xs text-muted-foreground">{itemCount} item{itemCount === 1 ? "" : "s"}</p>
                       </div>
-                      <Button variant="outline" size="sm" onClick={() => openList(record.id)}>
-                        Open
-                      </Button>
+                      <div className="flex items-center gap-2">
+                        <Button variant="outline" size="sm" onClick={() => openList(record.id)}>
+                          Open
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={async () => {
+                            try {
+                              await deleteListSnapshot(record.id)
+                              setStoredLists(prev => prev.filter(r => r.id !== record.id))
+                            } catch (err) {
+                              console.error("Failed to clear local snapshot", err)
+                            }
+                          }}
+                        >
+                          Clear
+                        </Button>
+                      </div>
                     </div>
                   )
                 })}
