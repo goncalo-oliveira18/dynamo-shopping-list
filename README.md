@@ -1,25 +1,44 @@
 # SDLE Second Assignment
 
-## Create nodes (for now)
+SDLE Second Assignment of group T02G06.
+
+Group members:
+
+1. Gonçalo Conceição (up202206456@up.pt)  
+2. João Mendes (up202208783@up.pt)  
+3. José Sousa (up202208817@up.pt)  
+4. Pedro Oliveira (up202208345@up.pt)  
+
+## Create nodes 
+
+```
+cd src/backend
+```
+
 #### Seed Nodes
 ```
 ./gradlew run --args="node1 8000"
 ./gradlew run --args="node2 8001"
 ./gradlew run --args="node3 8002"
-./gradlew run --args="node4 8003"
-./gradlew run --args="node5 8004"
-./gradlew run --args="node6 8005"
 ```
-#### Nodes
+#### Other HashRing Nodes
 ```
 ./gradlew run --args="node4 8004"
 ```
 
-## Example
+## Run Frontend for clients
 ```
-curl -X PUT "http://127.0.0.1:8000/put?key=apple" -d '{"price": 1.99, "stock": 100}' -H "Content-Type: application/json"
-curl "http://127.0.0.1:8000/get?key=apple"
+cd src/frontend
 ```
+Install dependencies
+```
+npm install
+```
+Start frontend
+```
+npm run dev
+```
+Go to your browser at localhost:3000
 
 ## Node startup and gossip behavior
 
@@ -67,11 +86,3 @@ java -jar build/libs/backend-1.0-SNAPSHOT.jar node3 8002
 3.  The node should catch the signal, redistribute its keys, gossip its "leaving" status, and then exit.
 
 
-SDLE Second Assignment of group T<m><n>G<p><q>.
-
-Group members:
-
-1. <first name> <family name> (<email address>)
-2. <first name> <family name> (<email address>)
-3. <first name> <family name> (<email address>)
-4. <first name> <family name> (<email address>)
