@@ -201,8 +201,6 @@ public class ZeroMQManager {
         try {
             requestId = msg.popString();
         } catch (Exception e) {
-            // ignore if missing
-            // [DOUBT-Jose] is there a scenario where this is actually null
             System.out.println("[ZMQ] Gossip requestId missing from " + senderId);
         }
 
