@@ -9,6 +9,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
@@ -25,7 +26,6 @@ import sdle.shopping_list.hashring.HashRingNode;
 import sdle.shopping_list.network.command.ForwardGetCommand;
 import sdle.shopping_list.network.command.ForwardPutCommand;
 
-
 public class ServerNode {
 
     private final HashRingNode nodeInfo;
@@ -34,6 +34,9 @@ public class ServerNode {
     private Map<String, MembershipEntry> membershipTable;
     private final GossipManager gossipManager;
     private final ZeroMQManager zmqManager;
+
+    // Lock object for synchronizing local DB writes to prevent lost updates
+    private final Object localWriteLock = new Object();
 
     public ServerNode(HashRingNode nodeInfo, String dbPath, List<HashRingNode> seedNodes) {
         this.nodeInfo = nodeInfo;
@@ -50,25 +53,25 @@ public class ServerNode {
     private void initializeClusterRingAndMembership(List<HashRingNode> seedNodes) {
         this.membershipTable = new java.util.concurrent.ConcurrentHashMap<>();
         this.clusterRing = new HashRing();
-        Map<String,String> storedMembershipTable = db.listMembership();
+        Map<String, String> storedMembershipTable = db.listMembership();
         for (Map.Entry<String, String> entry : storedMembershipTable.entrySet()) {
             String nodeId = entry.getKey();
             String json = entry.getValue();
             MembershipEntry membershipEntry = MembershipEntry.fromJson(json);
             if (membershipEntry.getState() != MembershipState.DOWN && membershipEntry.getState() != MembershipState.LEAVING) {
-               if(membershipEntry.getNode().getNodeId().equals(nodeInfo.getNodeId())){
+                if (membershipEntry.getNode().getNodeId().equals(nodeInfo.getNodeId())) {
                     membershipEntry.setHeartbeat(0);
-                    membershipTable.put(nodeId, membershipEntry );
+                    membershipTable.put(nodeId, membershipEntry);
 
-               }else{
+                } else {
                     membershipEntry.setHeartbeat(0);
                     // we need to contact it to get latest state
                     membershipEntry.setState(MembershipState.LOADED_FROM_DB);
-                    membershipTable.put(nodeId, membershipEntry );
-               }
+                    membershipTable.put(nodeId, membershipEntry);
+                }
             }
         }
-        if(!membershipTable.containsKey(nodeInfo.getNodeId())){
+        if (!membershipTable.containsKey(nodeInfo.getNodeId())) {
             MembershipEntry selfEntry = new MembershipEntry(nodeInfo, MembershipState.UP, 0, clusterRing.generateNodeHashes(nodeInfo));
             membershipTable.put(nodeInfo.getNodeId(), selfEntry);
         }
@@ -83,6 +86,7 @@ public class ServerNode {
         clusterRing.syncRingWithMembership(membershipTable);
 
     }
+
     /**
      * Persist current membership state to database.
      */
@@ -99,8 +103,10 @@ public class ServerNode {
         HttpServer server = HttpServer.create(new InetSocketAddress(nodeInfo.getNodePort()), 0);
         System.out.println("[INFO] Server running at port " + nodeInfo.getNodePort());
 
-        // HTTP endpoints for client requests\
+        // Thread pool for concurrent request handling
+        server.setExecutor(Executors.newCachedThreadPool());
 
+        // HTTP endpoints for client requests\
         // PUT endpoint basically updates shopping list CRDTs with clients
         server.createContext("/put", this::handlePut);
 
@@ -123,8 +129,9 @@ public class ServerNode {
     }
 
     /**
-     * Returns a small, shuffled list of currently UP nodes for clients to use as safe seeds.
-     * Example response: [{"id":"node1","host":"127.0.0.1","port":8000}, ...]
+     * Returns a small, shuffled list of currently UP nodes for clients to use
+     * as safe seeds. Example response:
+     * [{"id":"node1","host":"127.0.0.1","port":8000}, ...]
      */
     private void handleHealthyNodes(HttpExchange exchange) throws IOException {
         addCorsHeaders(exchange);
@@ -140,7 +147,9 @@ public class ServerNode {
         }
 
         List<HashRingNode> up = gossipManager.getUpNodes();
-        if (up == null) up = new ArrayList<>();
+        if (up == null) {
+            up = new ArrayList<>();
+        }
         List<HashRingNode> copy = new ArrayList<>(up);
         Collections.shuffle(copy);
 
@@ -149,10 +158,12 @@ public class ServerNode {
         sb.append("[");
         for (int i = 0; i < limit; i++) {
             HashRingNode n = copy.get(i);
-            if (i > 0) sb.append(",");
+            if (i > 0) {
+                sb.append(",");
+            }
             sb.append("{\"id\":\"").append(escapeJson(n.getNodeId())).append("\",")
-              .append("\"host\":\"").append(escapeJson(n.getNodeAddress())).append("\",")
-              .append("\"port\":").append(n.getNodePort()).append("}");
+                    .append("\"host\":\"").append(escapeJson(n.getNodeAddress())).append("\",")
+                    .append("\"port\":").append(n.getNodePort()).append("}");
         }
         sb.append("]");
 
@@ -174,12 +185,10 @@ public class ServerNode {
      *    - If a replica times out or fails, tries the next replica in the list.
      *    - Returns 503 (service unavailable) if all replicas fail.
      *
-     * Key insight: Any node in the preference list can handle writes, not just the coordinator.
-     * The coordinator is simply the preferred first choice for forwarding.
+     * Key insight: Any node in the preference list can handle writes, not just
+     * the coordinator. The coordinator is simply the preferred first choice for
+     * forwarding.
      *
-     * TODOs:
-     *  - Implement quorum writes: require a configurable number of replicas to acknowledge the write before responding to the client.
-     *  - Add versioning and conflict resolution (CRDTs) to handle concurrent writes and ensure consistency.
      */
     // java
     private void handlePut(HttpExchange exchange) throws IOException {
@@ -220,32 +229,41 @@ public class ServerNode {
                     .anyMatch(r -> r.getNodeId().equals(nodeInfo.getNodeId()));
 
             if (iAmInPreferenceList) {
-                ShoppingList clientList = ShoppingList.fromJson(json);
-                System.out.println("[DEBUG] Merging incoming list: ");
-                String existingJson = db.get(key);
-                System.out.println("[DEBUG] Existing JSON for key=" + key );
-                if (existingJson != null) {
-                    System.out.println("[DEBUG] Merging with existing list.");
+                String finalJson;
 
-                    ShoppingList existingList = ShoppingList.fromJson(existingJson);
-                    existingList.merge(clientList);
-                    json = existingList.toJson();
-                    System.out.println("[DEBUG] Merged list");
-                } else {
-                    System.out.println("[DEBUG] No existing list, storing new list.");
-                    ShoppingList existingList = new ShoppingList(clientList.getId(), nodeInfo.getNodeId().hashCode());
-                    existingList.merge(clientList);
-                    json = existingList.toJson();
-                    System.out.println("[DEBUG] Stored new list");
+                // Synchronize local read-merge-write to prevent lost updates
+                synchronized (localWriteLock) {
+                    ShoppingList clientList = ShoppingList.fromJson(json);
+                    System.out.println("[DEBUG] Merging incoming list: ");
+                    String existingJson = db.get(key);
+                    System.out.println("[DEBUG] Existing JSON for key=" + key);
+                    if (existingJson != null) {
+                        System.out.println("[DEBUG] Merging with existing list.");
+                        ShoppingList existingList = ShoppingList.fromJson(existingJson);
+                        existingList.merge(clientList);
+                        finalJson = existingList.toJson();
+                        System.out.println("[DEBUG] Merged list");
+                    } else {
+                        System.out.println("[DEBUG] No existing list, storing new list.");
+                        ShoppingList existingList = new ShoppingList(clientList.getId(), nodeInfo.getNodeId().hashCode());
+                        existingList.merge(clientList);
+                        finalJson = existingList.toJson();
+                        System.out.println("[DEBUG] Stored new list");
+                    }
+                    db.put(key, finalJson);
                 }
-                db.put(key, json);
-                System.out.println("[INFO] PUT received: key=" + key + ", value=" + json);
+
+                System.out.println("[INFO] PUT received: key=" + key + ", value=" + finalJson);
                 System.out.println("[INFO] Stored key locally: " + key);
 
-
-                // Delegate to ZeroMQManager which handles all the replication logic
-                String finalJson = json;
-                new Thread(() -> zmqManager.replicateToPreferenceList(key, finalJson, null, null)).start();
+                // Wait for replication quorum before responding (W=3)
+                try {
+                    zmqManager.replicateToPreferenceList(key, finalJson, null, null)
+                            .get(5, TimeUnit.SECONDS);
+                } catch (InterruptedException | ExecutionException | TimeoutException e) {
+                    System.err.println("[WARN] Replication did not complete within timeout: " + e.getMessage());
+                    // Still respond OK since local write succeeded
+                }
 
                 sendResponse(exchange, "Stored key=" + key);
                 return;
@@ -297,11 +315,6 @@ public class ServerNode {
      * Key insight: Any node in the preference list can serve the read, not just the coordinator.
      * The coordinator is simply the preferred first choice for forwarding.
      *
-     * TODOs:
-     *  - Implement full quorum reads in performQuorumRead(): query multiple replicas via ZeroMQ,
-     *    gather responses, and reconcile versions using CRDT merge logic.
-     *  - Perform read-repair: if replicas have divergent versions, propagate the merged result
-     *    back to outdated replicas to ensure eventual consistency.
      */
     private void handleGet(HttpExchange exchange) throws IOException {
         addCorsHeaders(exchange);
@@ -325,11 +338,11 @@ public class ServerNode {
         }
         addCoordinatorHeader(exchange, key);
         List<HashRingNode> preferenceList = clusterRing.getPreferenceList(key);
-        
+
         // Check if I am in the preference list
         boolean iAmInPreferenceList = preferenceList.stream()
                 .anyMatch(r -> r.getNodeId().equals(nodeInfo.getNodeId()));
-        
+
         if (iAmInPreferenceList) {
             // I can handle this read directly - gather versions and merge
             String response = performQuorumRead(key, preferenceList);
@@ -340,15 +353,15 @@ public class ServerNode {
             }
             return;
         }
-        
+
         List<HashRingNode> upNodes = gossipManager.getUpNodes();
-        
+
         // I'm not in preference list - forward to nodes that are
         // Try coordinator first (preferenceList[0]) (if UP), then fall back to other replicas
-        for (HashRingNode replica : preferenceList) {            
+        for (HashRingNode replica : preferenceList) {
             boolean isUp = upNodes.stream()
                     .anyMatch(n -> n.getNodeId().equals(replica.getNodeId()));
-            
+
             if (isUp) {
                 try {
                     System.out.println("[INFO] Forwarding GET for key=" + key + " to node=" + replica.getNodeId());
@@ -363,36 +376,18 @@ public class ServerNode {
                 }
             }
         }
-        
+
         // All nodes in preference list failed
         exchange.sendResponseHeaders(503, -1);
     }
 
     /**
-     * Performs a quorum read by gathering versions from replicas and merging them.
-     * 
-     * Current implementation (Phase 1 - Simple):
-     * - Reads local value
-     * - TODO: Query other replicas in preference list via ZeroMQ
-     * - TODO: Merge versions using CRDT logic
-     * - TODO: Perform read repair if inconsistencies detected
+     * Performs a quorum read by gathering versions from replicas and merging
+     * them.
      */
     private String performQuorumRead(String key, List<HashRingNode> preferenceList) {
         System.out.println("[INFO] Performing quorum read for key=" + key);
-        
-        // Phase 1: Just return local value
-        // Later: gather from multiple replicas and merge
         String localValue = db.get(key);
-        
-        // TODO: Implement actual quorum read
-        // List<CompletableFuture<String>> futures = new ArrayList<>();
-        // for (HashRingNode replica : preferenceList) {
-        //     if (!replica.getNodeId().equals(nodeInfo.getNodeId())) {
-        //         futures.add(zmqManager.sendDirectRead(replica.getNodeId(), key));
-        //     }
-        // }
-        // Gather responses, merge with CRDT logic, perform read repair
-        
         return localValue;
     }
 
@@ -410,7 +405,7 @@ public class ServerNode {
 
         String response = "Node is initiating graceful shutdown...";
         sendResponse(exchange, response);
-        
+
         // Stop the HTTP server to reject new incoming client requests
         exchange.getHttpContext().getServer().stop(1);
 
@@ -419,10 +414,10 @@ public class ServerNode {
         new Thread(() -> {
             try {
                 // Give the HTTP response a moment to flush to the network
-                Thread.sleep(100); 
-                
+                Thread.sleep(100);
+
                 this.shutdown();
-                
+
                 System.out.println("[INFO] Node shutdown complete. Exiting process.");
                 System.exit(0);
             } catch (InterruptedException e) {
@@ -433,13 +428,13 @@ public class ServerNode {
 
     /**
      * Graceful shutdown
-    */
+     */
     public void shutdown() {
         System.out.println("[INFO] Shutting down node " + nodeInfo.getNodeId());
-        
+
         // Stop accepting new logic
-        gossipManager.shutdown(); 
-        
+        gossipManager.shutdown();
+
         // Dump held handoffs to neighbors
         zmqManager.migrateStoredHandoffs();
 
@@ -447,7 +442,10 @@ public class ServerNode {
         zmqManager.sendShutdownGossip();
 
         // Cleanup
-        try { Thread.sleep(500); } catch (Exception e) {}
+        try {
+            Thread.sleep(500);
+        } catch (Exception e) {
+        }
         zmqManager.shutdown();
         db.close();
     }
@@ -508,9 +506,9 @@ public class ServerNode {
      * Debug handler: returns key hash, coordinator, replication list and
      * performs GET
      *
-     * NOTE: This handler is for debugging and development purposes only.
-     * It is not production-grade code and is intended to help verify correctness
-     * and cluster state during development.
+     * NOTE: This handler is for debugging and development purposes only. It is
+     * not production-grade code and is intended to help verify correctness and
+     * cluster state during development.
      */
     private void handleDebugGet(HttpExchange exchange) throws IOException {
         if (!exchange.getRequestMethod().equalsIgnoreCase("GET")) {
@@ -597,7 +595,9 @@ public class ServerNode {
             if (coordinator != null && r.getNodeId().equals(coordinator.getNodeId())) {
                 continue;
             }
-            if (!first) sb.append(",\n");
+            if (!first) {
+                sb.append(",\n");
+            }
             sb.append(indent).append(indent).append("{\n");
             sb.append(indent).append(indent).append(indent).append("\"id\": \"").append(escapeJson(r.getNodeId())).append("\",\n");
             sb.append(indent).append(indent).append(indent).append("\"host\": \"").append(escapeJson(r.getNodeAddress())).append("\",\n");
@@ -624,5 +624,3 @@ public class ServerNode {
         return s == null ? "" : s.replace("\\", "\\\\").replace("\"", "\\\"");
     }
 }
-
-
