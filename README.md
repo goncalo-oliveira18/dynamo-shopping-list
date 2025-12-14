@@ -40,24 +40,6 @@ npm run dev
 ```
 Go to your browser at localhost:3000
 
-## Node startup and gossip behavior
-
-When starting up fresh, the node loads any membership entries from the database as **suspect** and merges them with the **seed nodes marked as up**, inserting all of them into the HashRing. This provides an initial view of the cluster while treating previously known nodes as potentially inactive until gossip confirms otherwise.
-
-The node then begins periodic gossiping. During gossip merges, it updates the HashRing with the merged membership information and writes the updated state back to the database. If a node marked as suspect successfully participates in gossip, regardless of whether it initiated or responded to the gossip, it is immediately promoted to **up**, since it is demonstrably alive. Over time, this allows all nodes to converge on a consistent cluster membership.
-
-The node applies **failure-based state transitions** to detect unreachable nodes:
-
-* If an **up** node fails to respond to gossip attempts several times in a row, it is moved to **suspect**.
-* A **suspect** node that continues failing further gossip attempts is eventually marked **down**, meaning it is considered inactive and removed from the HashRing.
-* A **suspect** node that later responds to gossip is immediately promoted back to **up**.
-
-This mechanism ensures that membership gradually stabilizes even in the presence of temporary network issues or node restarts.
-
-When receiving a client request, the node only routes to **up nodes**, skipping any nodes still marked as suspect or down. This prevents misrouting and failed operations due to unreachable peers.
-
-During graceful shutdown, the node identifies which peers will take over its key ranges, transfers or replicates the relevant data to them and removes itself from the in-memory HashRing. The node also gossips its leaving status to the peers receiving the keys, allowing them to update their membership view accordingly.
-
 ---
 
 ## Build and Run with Fat Jar
