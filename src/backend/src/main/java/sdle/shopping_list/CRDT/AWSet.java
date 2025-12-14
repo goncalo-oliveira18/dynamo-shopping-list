@@ -134,7 +134,6 @@ public class AWSet<V> implements Mergeable<AWSet<V>> {
         }
 
         this.set = mergedSet;
-        System.out.println("merged set: " + this.set.size());
         // Merge causal contexts.
         this.causalContext.addAll(otherCausalContext);
 

@@ -217,7 +217,7 @@ public class ServerNode {
             addCoordinatorHeader(exchange, key);
 
             String json = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
-            System.out.println("Received PUT for key=" + key + " json=" + json);
+            System.out.println("[INFO] Received PUT for key=" + key);
 
             if (json.isEmpty()) {
                 exchange.sendResponseHeaders(400, -1);
@@ -254,7 +254,7 @@ public class ServerNode {
                     db.put(key, finalJson);
                 }
 
-                System.out.println("[INFO] PUT received: key=" + key + ", value=" + finalJson);
+                System.out.println("[INFO] PUT received: key=" + key );
                 System.out.println("[INFO] Stored key locally: " + key);
 
                 // Wait for replication quorum before responding (W=3)
@@ -463,7 +463,16 @@ public class ServerNode {
                 // We repair if:
                 // a) They said "NOT_FOUND" but we have data
                 // b) Their JSON string is physically different from the merged result
-                boolean needsRepair = "NOT_FOUND".equals(knownVersion) || !fixedJson.equals(knownVersion);
+                
+                boolean needsRepair = true;
+                if(!"NOT_FOUND".equals(knownVersion)){
+                    ShoppingList shoppingListKnown = ShoppingList.fromJson(knownVersion);
+                    ShoppingList shoppingListFixed = ShoppingList.fromJson(fixedJson);
+                    shoppingListKnown.merge(shoppingListFixed);
+                    if(shoppingListKnown.toJson().equals(knownVersion)){ // no changes after merge
+                        needsRepair = false;
+                    }
+                }
 
                 if (needsRepair) {
                     if (nodeId.equals(nodeInfo.getNodeId())) {
